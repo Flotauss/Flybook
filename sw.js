@@ -1,6 +1,6 @@
 // Offline-Cache: App-Dateien werden beim ersten Aufruf gespeichert.
-const CACHE = 'flybook-v0.3.0';
-const FILES = ['./', 'index.html', 'app.css', 'manifest.webmanifest', 'js/app.js', 'js/store.js', 'js/logic.js', 'js/night.js', 'js/airports.js', 'js/sample.js', 'js/cube-import.js', 'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs',
+const CACHE = 'flybook-v0.4.0';
+const FILES = ['./', 'index.html', 'app.css', 'manifest.webmanifest', 'js/app.js', 'js/store.js', 'js/logic.js', 'js/night.js', 'js/airports.js', 'js/cube-import.js', 'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs',
   'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });

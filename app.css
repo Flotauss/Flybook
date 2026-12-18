@@ -211,3 +211,43 @@ details summary{cursor:pointer;font-weight:600;padding:8px 0;font-size:14px}
   .pp .sig{display:flex;justify-content:space-between;margin-top:8pt;font-size:7.5pt}
   .pp .sig span{border-top:.5pt solid #000;padding-top:2pt;width:60mm;display:inline-block}
 }
+
+/* Dienstplan: Tageszeile + Tagesliste */
+.roster-top{padding:14px 0 10px}
+.roster-top .cal-head{padding:0 14px}
+.strip{display:flex;overflow-x:auto;scroll-snap-type:x proximity;padding:4px 8px 2px;scrollbar-width:none}
+.strip::-webkit-scrollbar{display:none}
+.sday{flex:none;width:56px;scroll-snap-align:center;border:0;background:none;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:4px;padding:6px 0 0;border-radius:14px;color:inherit}
+.sday .wd{font-size:11px;font-weight:600;color:var(--mute)}
+.sday.we .wd{color:var(--bad)}
+.sday .n{font-size:18px;font-weight:700;width:34px;height:34px;display:grid;place-items:center;border-radius:50%;font-variant-numeric:tabular-nums}
+.sday.today .n{color:var(--acc)}
+.sday.sel .n{background:var(--acc);color:#fff}
+.chip{font:800 10px/1 ui-monospace,Menlo,monospace;padding:4px 5px;border-radius:6px;color:#fff;min-height:18px;max-width:52px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.chip.ghost{background:none;border:1.5px dashed currentColor;padding:3px 4px}
+.chip.code{background:var(--card2);color:var(--mute)}
+.chip.code.off{color:var(--ok)}
+.chip.none{background:none}
+.tbar{display:block;height:4px;width:100%;margin-top:2px}
+.tbar.none{background:none}
+.tbar.s{margin-left:12px;width:calc(100% - 12px);border-radius:2px 0 0 2px}
+.tbar.e{width:calc(100% - 12px);border-radius:0 2px 2px 0}
+.tbar.s.e{width:calc(100% - 24px);border-radius:2px}
+.roster-list{display:grid;gap:2px}
+.rday{display:flex;gap:12px;padding:8px 0;scroll-margin-top:calc(var(--safe-t) + 70px);border-radius:14px}
+.rday.sel{background:var(--acc-soft)}
+.rdate{width:44px;flex:none;text-align:center;padding-top:6px}
+.rdate span{display:block;font-size:11px;font-weight:600;color:var(--mute)}
+.rdate b{font-size:20px;font-variant-numeric:tabular-nums}
+.rday.today .rdate b{color:var(--acc)}
+.ritems{flex:1;display:grid;gap:8px;padding-right:6px}
+.ritem{background:var(--card);border-radius:14px;padding:10px 12px;border-left:5px solid var(--c,var(--line));text-align:left;width:100%;font:inherit;color:inherit}
+button.ritem{border-top:0;border-right:0;border-bottom:0;cursor:pointer}
+.leg2{display:flex;align-items:center;gap:8px;margin:4px 0;font-size:16px}
+.leg2 b{font:800 18px ui-monospace,Menlo,monospace}
+.leg2 .line{flex:1;height:2px;background:linear-gradient(90deg,var(--c) 0 100%);opacity:.5;border-radius:1px}
+.leg2 sup{font-size:10px;color:var(--mute)}
+.ritem.lay{background:transparent;border:1.5px dashed var(--c);border-left:5px solid var(--c)}
+.ritem.duty{border-left-color:var(--mute);padding:8px 12px}
+.ritem.duty.off{border-left-color:var(--ok)}
+.ritem.empty-day{background:none;border-left-color:transparent;color:var(--mute);padding:8px 12px}

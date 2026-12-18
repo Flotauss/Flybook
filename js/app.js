@@ -1,0 +1,726 @@
+import * as db from './store.js';
+import { airport } from './airports.js';
+import { computeNight } from './night.js';
+import { sampleData } from './sample.js';
+import {
+  DAY, esc, hhmm, total, parseHHMM, time, dateDE, shortDate, easaDate, isoDay, dayStart, monthStart, addMonths,
+  monthYear, weekdayDate, MON, fromParts, FUNCTIONS, DUTY, RANKS, rankOrder, rankColor, isCockpit, block, landings,
+  remarksText, displayName, initials, memberId, emptyTotals, totals, addTotals, recency, buildTours, tourCovers,
+} from './logic.js';
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const PLANE = '<svg viewBox="0 0 24 24"><path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z"/></svg>';
+const ICON = {
+  plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+  gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
+  print: '<svg viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>',
+  left: '<svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>',
+  right: '<svg viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>',
+};
+
+const S = {
+  flights: [], duties: [], settings: db.loadSettings(),
+  range: 'all', month: monthStart(Date.now()), sel: dayStart(Date.now()),
+  fmode: 'list', fsearch: '', cmode: 'tours', csearch: '', cockpit: false,
+};
+
+/* ---------- Daten ---------- */
+async function load() {
+  [S.flights, S.duties] = await Promise.all([db.getAll('flights'), db.getAll('duties')]);
+  S.flights.sort((a, b) => b.off - a.off);
+}
+const opening = () => S.settings.opening || emptyTotals();
+const saveSettings = () => db.saveSettings(S.settings);
+const flown = () => S.flights.filter(f => !f.planned);
+const tours = () => buildTours(S.flights, S.settings.base || 'FRA');
+const byId = id => S.flights.find(f => f.id === id);
+
+/* ---------- Bausteine ---------- */
+function flightRow(f) {
+  const icons = [f.night > 0 ? '<span title="Nacht">☾</span>' : '', landings(f) ? '<span title="Landung">⤓</span>' : ''].join('');
+  return `<button class="flight" data-act="flight" data-id="${esc(f.id)}">
+    <div class="d"><b>${new Date(f.off).getUTCDate()}</b><span>${MON[new Date(f.off).getUTCMonth()]}</span></div>
+    <div class="m"><div class="route">${esc(f.dep)} ${PLANE} ${esc(f.arr)} ${f.planned ? '<span class="badge">Plan</span>' : ''}</div>
+      <div class="sub">${esc([f.flightNumber, f.type, f.reg].filter(Boolean).join(' · '))}</div></div>
+    <div class="t"><b>${hhmm(block(f))}</b><span>${icons} ${time(f.off)}–${time(f.on)}</span></div>
+  </button>`;
+}
+
+function personRow(m, detail) {
+  return `<button class="person" data-act="person" data-pk="${esc(memberId(m))}">
+    <span class="avatar" style="background:${rankColor(m.rank)}">${esc(initials(m.name))}</span>
+    <span class="m"><b>${esc(displayName(m.name))}</b><span>${esc(detail ?? rankLabel(m))}</span></span>
+    <span class="r" style="color:${rankColor(m.rank)}">${esc(m.rank)}<br><span class="muted small">${esc(m.base || '')}</span></span>
+  </button>`;
+}
+const rankLabel = m => (RANKS[m.rank] || m.rank) + (m.ar ? ` · ${m.ar}` : '');
+
+function tourCard(t) {
+  return `<div class="tour"><div class="stripe" style="background:${t.color}"></div><div class="body">
+    <div class="row-between"><b>${esc(t.title)}</b><b class="num">${hhmm(t.block)}</b></div>
+    <div class="muted small">${weekdayDate(t.start)} – ${weekdayDate(t.end)}</div>
+    <div class="route-line">${esc(t.routing)}</div>
+    ${t.flights.map(f => `<button class="leg" data-act="flight" data-id="${esc(f.id)}"><span class="mono">${esc(f.flightNumber)}</span><b>${esc(f.dep)} → ${esc(f.arr)}</b>${f.planned ? '<span class="badge">Plan</span>' : ''}<span class="when">${shortDate(f.off)} ${time(f.off)}Z</span></button>`).join('')}
+    ${t.hotels.map(h => `<div class="muted small">🛏 ${esc(h)}</div>`).join('')}
+  </div></div>`;
+}
+
+function seg(act, options, current) {
+  return `<div class="seg" role="tablist">${options.map(([v, l]) => `<button data-act="${act}" data-v="${v}" class="${v === current ? 'on' : ''}" role="tab" aria-selected="${v === current}">${l}</button>`).join('')}</div>`;
+}
+
+/* ---------- Übersicht ---------- */
+function viewOverview() {
+  const now = Date.now();
+  const y = new Date(now).getUTCFullYear();
+  const filters = {
+    all: () => true,
+    year: f => new Date(f.off).getUTCFullYear() === y,
+    m12: f => f.off >= addMonths(now, -12),
+    d90: f => f.off >= now - 90 * DAY,
+  };
+  const list = flown().filter(filters[S.range]);
+  const t = S.range === 'all' ? addTotals(totals(list), opening()) : totals(list);
+  const r = recency(S.flights, now);
+  const next = [...S.flights].filter(f => f.off > now).sort((a, b) => a.off - b.off)[0];
+  const types = Object.entries(list.reduce((m, f) => (m[f.type] = (m[f.type] || 0) + block(f), m), {})).sort((a, b) => b[1] - a[1]);
+  const maxType = types[0]?.[1] || 1;
+  const tiles = [
+    ['PIC', t.pic, '#3b45c9', 'P'], ['Co-Pilot', t.copilot, '#2f7ae5', 'C'], ['Multi-Pilot', t.mp, '#13a3a3', 'M'],
+    ['Nacht', t.night, '#1b2266', '☾'], ['IFR', t.ifr, '#6b7280', 'I'], ['PICUS', t.picus, '#8f4fe0', 'U'],
+    ['Single-Pilot SE', t.spSE, '#f08a24', '1'], ['Single-Pilot ME', t.spME, '#e0457b', '2'], ['Dual', t.dual, '#2fb380', 'D'], ['Instructor', t.instructor, '#2aa7e0', 'F'],
+  ];
+  const labels = { all: 'Gesamt', year: 'Jahr', m12: '12 Monate', d90: '90 Tage' };
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  return `<div class="stack-v">
+    <section class="hero">
+      <div class="lbl">Gesamtflugzeit · ${labels[S.range]}</div>
+      <div class="big">${total(t.block)}</div>
+      <div class="hfacts"><div><b>${t.flights}</b><span>Flüge</span></div><div><b>${t.ldD + t.ldN}</b><span>Landungen</span></div>
+        ${S.range === 'all' && opening().block ? `<div><b>${total(opening().block)}</b><span>Übertrag</span></div>` : ''}</div>
+      ${S.flights.some(f => f.planned) ? '<div class="note">Geplante Flüge aus dem Dienstplan sind nicht enthalten.</div>' : ''}
+    </section>
+    ${seg('range', Object.entries(labels), S.range)}
+    <div class="tiles">${tiles.map(([l, v, c, i]) => `<div class="tile"><i style="background:${c}">${i}</i><b>${total(v)}</b><span>${l}</span></div>`).join('')}</div>
+    <section class="card"><h3>Starts & Landungen</h3><div class="counts">
+      <div><b>${t.toD}</b><span>Starts Tag</span></div><div><b>${t.toN}</b><span>Starts Nacht</span></div>
+      <div><b>${t.ldD}</b><span>Ldg. Tag</span></div><div><b>${t.ldN}</b><span>Ldg. Nacht</span></div></div></section>
+    <section class="card recency"><span class="dot" style="background:${r.current ? 'var(--ok)' : 'var(--warn)'}">${r.current ? '✓' : '!'}</span>
+      <div><b>Recent Experience (FCL.060)</b><div class="muted small">${r.to} Starts · ${r.ld} Landungen in 90 Tagen</div>
+      ${r.until ? `<div class="small" style="color:${r.until < now ? 'var(--bad)' : 'inherit'}">Gültig bis <b>${dateDE(r.until)}</b></div>` : ''}</div></section>
+    ${next ? `<section class="card"><h3>Nächster Flug</h3>${flightRow(next)}</section>` : ''}
+    ${types.length ? `<section class="card"><h3>Nach Muster</h3>${types.map(([ty, m]) => `<div style="margin-bottom:10px"><div class="row-between"><b>${esc(ty)}</b><span class="num">${total(m)}</span></div><div class="bar"><div style="width:${(m / maxType * 100).toFixed(1)}%"></div></div></div>`).join('')}</section>` : ''}
+    ${standalone ? '' : '<div class="install"><b>Auf den Homescreen:</b> In Safari unten auf Teilen tippen, dann „Zum Home-Bildschirm“. Danach startet Flybook wie eine App und funktioniert auch offline.</div>'}
+  </div>`;
+}
+
+/* ---------- Kalender ---------- */
+function viewCalendar() {
+  const T = tours();
+  const m = S.month;
+  const first = new Date(m);
+  const days = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  const offset = (first.getUTCDay() + 6) % 7;
+  const today = dayStart(Date.now());
+  const dutyOn = day => S.duties.find(x => dayStart(x.date) === day);
+  let cells = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map(w => `<div class="wd">${w}</div>`).join('');
+  cells += '<div></div>'.repeat(offset);
+  for (let i = 0; i < days; i++) {
+    const day = m + i * DAY;
+    const t = T.find(x => tourCovers(x, day));
+    const du = dutyOn(day);
+    let mark = '<div class="code"></div>';
+    if (t) {
+      const s = day === dayStart(t.start), e = day === dayStart(t.end);
+      mark = `<div class="seg-bar ${s ? 's' : ''} ${e ? 'e' : ''}" style="background:${t.color}"></div>`;
+    } else if (du) mark = `<div class="code ${du.code === 'OFF' ? 'off' : ''}">${esc(du.code)}</div>`;
+    cells += `<button class="day ${day === today ? 'today' : ''} ${day === S.sel ? 'sel' : ''}" data-act="day" data-day="${day}" aria-label="${weekdayDate(day)}"><span class="n">${i + 1}</span>${mark}</button>`;
+  }
+  const sel = S.sel;
+  const dayFlights = S.flights.filter(f => dayStart(f.off) === sel || dayStart(f.on) === sel).sort((a, b) => a.off - b.off);
+  const du = dutyOn(sel);
+  const tSel = T.find(x => tourCovers(x, sel));
+  const monthEnd = addMonths(m, 1);
+  const monthTours = T.filter(t => t.start < monthEnd && t.end >= m);
+  const codes = [...new Set(S.duties.filter(x => x.date >= m && x.date < monthEnd).map(x => x.code))];
+  return `<div class="stack-v">
+    <section class="card" id="calCard">
+      <div class="cal-head"><button class="icon-btn" data-act="month" data-v="-1" aria-label="Vormonat">${ICON.left}</button>
+        <h3>${monthYear(m)}</h3><button class="icon-btn" data-act="month" data-v="1" aria-label="Nächster Monat">${ICON.right}</button></div>
+      <div class="cal">${cells}</div>
+      ${codes.length ? `<div class="legend">${codes.map(c => `<span><b>${esc(c)}</b> ${esc(DUTY[c] || c)}</span>`).join('')}</div>` : ''}
+    </section>
+    <section class="card"><h3>${weekdayDate(sel)}</h3>
+      ${du ? `<div class="muted">${esc(du.code)} – ${esc(DUTY[du.code] || du.code)}</div>` : ''}
+      ${dayFlights.map(flightRow).join('')}
+      ${tSel && !dayFlights.length ? `<div style="color:${tSel.color};font-weight:600">Layover auf Tour ${esc(tSel.title)}</div>` : ''}
+      ${!du && !dayFlights.length && !tSel ? '<div class="muted">Kein Eintrag</div>' : ''}
+    </section>
+    ${monthTours.length ? `<h3 style="margin:6px 4px 0">Touren im ${monthYear(m)}</h3>${monthTours.map(tourCard).join('')}` : ''}
+  </div>`;
+}
+
+/* ---------- Flüge ---------- */
+function filteredFlights() {
+  const q = S.fsearch.trim().toUpperCase();
+  if (!q) return S.flights;
+  return S.flights.filter(f => [f.flightNumber, f.dep, f.arr, f.reg, f.type, f.picName, f.remarks].some(v => String(v || '').toUpperCase().includes(q))
+    || (f.crew || []).some(c => c.name.toUpperCase().includes(q)));
+}
+
+function flightList() {
+  const list = filteredFlights();
+  if (!S.flights.length) return '<div class="empty">Noch keine Flüge. Tippe oben auf +, um einen Flug zu erfassen.</div>';
+  if (!list.length) return '<div class="empty">Keine Treffer.</div>';
+  const groups = new Map();
+  for (const f of list) { const k = monthStart(f.off); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(f); }
+  return [...groups.entries()].sort((a, b) => b[0] - a[0]).map(([k, fs]) =>
+    `<div class="group-h"><span>${monthYear(k)}</span><span class="num">${hhmm(fs.reduce((s, f) => s + block(f), 0))} h</span></div>
+     <section class="card" style="padding:4px 14px">${fs.map(flightRow).join('')}</section>`).join('');
+}
+
+const COLS = [
+  ['1', 'Datum', f => dateDE(f.off)], ['2 Abflug', 'Ort', f => f.dep], ['2 Abflug', 'Zeit', f => time(f.off)],
+  ['3 Ankunft', 'Ort', f => f.arr], ['3 Ankunft', 'Zeit', f => time(f.on)],
+  ['4 Luftfahrzeug', 'Muster', f => f.type], ['4 Luftfahrzeug', 'Kennz.', f => f.reg],
+  ['5 Single-Pilot', 'SE', f => !f.mp && !f.me ? hhmm(block(f)) : '', t => t.spSE],
+  ['5 Single-Pilot', 'ME', f => !f.mp && f.me ? hhmm(block(f)) : '', t => t.spME],
+  ['6', 'Multi-Pilot', f => f.mp ? hhmm(block(f)) : '', t => t.mp],
+  ['7', 'Gesamt', f => hhmm(block(f)), t => t.block],
+  ['8', 'Name PIC', f => f.picName],
+  ['9 Landungen', 'Tag', f => f.ldD || '', t => t.ldD, true], ['9 Landungen', 'Nacht', f => f.ldN || '', t => t.ldN, true],
+  ['10 Betriebsbed.', 'Nacht', f => f.night ? hhmm(f.night) : '', t => t.night], ['10 Betriebsbed.', 'IFR', f => f.ifr ? hhmm(f.ifr) : '', t => t.ifr],
+  ['11 Funktion', 'PIC', f => ['pic', 'picus'].includes(f.fn) ? hhmm(block(f)) : '', t => t.pic + t.picus],
+  ['11 Funktion', 'Co-Pilot', f => f.fn === 'copilot' ? hhmm(block(f)) : '', t => t.copilot],
+  ['11 Funktion', 'Dual', f => f.fn === 'dual' ? hhmm(block(f)) : '', t => t.dual],
+  ['11 Funktion', 'Instr.', f => f.fn === 'instructor' ? hhmm(block(f)) : '', t => t.instructor],
+  ['12', 'Bemerkungen', f => remarksText(f)],
+];
+
+function groupHeader(cols) {
+  const out = []; let i = 0;
+  while (i < cols.length) {
+    let j = i; while (j < cols.length && cols[j][0] === cols[i][0]) j++;
+    const single = j - i === 1;
+    out.push(single ? `<th rowspan="2">${esc(cols[i][0])}<br>${esc(cols[i][1])}</th>` : `<th colspan="${j - i}">${esc(cols[i][0])}</th>`);
+    i = j;
+  }
+  const sub = cols.filter((c, k) => cols.filter(x => x[0] === c[0]).length > 1).map(c => `<th>${esc(c[1])}</th>`);
+  return `<tr>${out.join('')}</tr><tr>${sub.join('')}</tr>`;
+}
+
+function easaTable() {
+  const list = [...filteredFlights()].sort((a, b) => a.off - b.off);
+  const t = totals(list.filter(f => !f.planned));
+  const cell = (c, v) => `<td class="${c[3] ? 'r' : ''}">${esc(v)}</td>`;
+  return `<div class="scroll"><table class="easa"><thead>${groupHeader(COLS)}</thead>
+    <tbody>${list.map(f => `<tr class="${f.planned ? 'plan' : ''}" data-act="flight" data-id="${esc(f.id)}">${COLS.map(c => `<td class="${c[3] ? 'r' : ''}">${esc(c[2](f))}</td>`).join('')}</tr>`).join('')}</tbody>
+    <tfoot><tr>${COLS.map((c, i) => i === 0 ? '<td>Summe</td>' : `<td class="r">${c[3] ? esc(c[4] ? c[3](t) : hhmm(c[3](t))) : ''}</td>`).join('')}</tr></tfoot>
+  </table></div><p class="muted small">Orange = Planzeiten aus dem Dienstplan, nicht in der Summe. Tipp: iPhone quer halten.</p>`;
+}
+
+function viewFlights() {
+  return `<div class="stack-v">
+    ${seg('fmode', [['list', 'Liste'], ['table', 'EASA-Tabelle']], S.fmode)}
+    <input class="search" id="fsearch" type="search" placeholder="Flug, Ort, Kennzeichen, Crew" value="${esc(S.fsearch)}" autocomplete="off">
+    <div id="flist">${S.fmode === 'list' ? flightList() : easaTable()}</div>
+  </div>`;
+}
+
+/* ---------- Crew ---------- */
+function crewMatches(m) {
+  if (S.cockpit && !isCockpit(m)) return false;
+  const q = S.csearch.trim().toUpperCase();
+  return !q || m.name.toUpperCase().includes(q) || String(m.pk || '').toUpperCase().includes(q);
+}
+function people() {
+  const map = new Map();
+  for (const f of S.flights) for (const m of f.crew || []) {
+    if (S.settings.pk && m.pk === S.settings.pk) continue;
+    const k = memberId(m);
+    if (!map.has(k)) map.set(k, { m, flights: [] });
+    map.get(k).flights.push(f);
+  }
+  return [...map.values()].filter(p => crewMatches(p.m))
+    .sort((a, b) => b.flights.length - a.flights.length || a.m.name.localeCompare(b.m.name));
+}
+function crewList() {
+  if (S.cmode === 'tours') {
+    const html = tours().reverse().map(t => {
+      const crew = t.crew.filter(crewMatches);
+      if (!crew.length) return '';
+      return `<div class="group-h"><span><i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${t.color};margin-right:6px"></i>${esc(t.title)}</span><span>${shortDate(t.start)}–${shortDate(t.end)}</span></div>
+        <section class="card" style="padding:4px 14px">${crew.map(m => personRow(m, m.pk && m.pk === S.settings.pk ? 'Du' : undefined)).join('')}</section>`;
+    }).join('');
+    return html || '<div class="empty">Keine Crew gefunden.</div>';
+  }
+  const ps = people();
+  if (!ps.length) return '<div class="empty">Keine Crew gefunden.</div>';
+  return `<div class="group-h"><span>${ps.length} Kolleginnen und Kollegen</span></div><section class="card" style="padding:4px 14px">${ps.map(p => personRow(p.m, `${rankLabel(p.m)} · ${p.flights.length}× zusammen · zuletzt ${dateDE(Math.max(...p.flights.map(f => f.off)))}`)).join('')}</section>`;
+}
+function viewCrew() {
+  return `<div class="stack-v">
+    ${seg('cmode', [['tours', 'Touren'], ['people', 'Personen']], S.cmode)}
+    <input class="search" id="csearch" type="search" placeholder="Name oder PK-Nummer" value="${esc(S.csearch)}" autocomplete="off">
+    <label class="card toggle-row" style="padding:10px 16px"><span>Nur Cockpit</span><input type="checkbox" class="switch" id="cockpit" ${S.cockpit ? 'checked' : ''}></label>
+    <div id="clist">${crewList()}</div>
+  </div>`;
+}
+
+/* ---------- Sheets ---------- */
+const sheet = $('#sheet'), panel = $('#sheet .panel');
+let sheetClose = null;
+function openSheet(html, bind) {
+  panel.innerHTML = html; sheet.hidden = false; panel.scrollTop = 0;
+  document.body.style.overflow = 'hidden';
+  bind?.(panel);
+}
+function closeSheet() { sheet.hidden = true; panel.innerHTML = ''; document.body.style.overflow = ''; sheetClose?.(); sheetClose = null; }
+$('#sheet .backdrop').addEventListener('click', closeSheet);
+
+function toast(msg) {
+  const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
+  document.body.append(t); setTimeout(() => t.remove(), 2200);
+}
+
+function crewCard(crew) {
+  const sorted = [...crew].sort((a, b) => rankOrder(a.rank) - rankOrder(b.rank) || (a.sen ?? 1e5) - (b.sen ?? 1e5));
+  const cockpit = sorted.filter(isCockpit), cabin = sorted.filter(m => !isCockpit(m));
+  return `<section class="card"><div class="row-between"><h3>Crew</h3><span class="muted small">${crew.length} Personen</span></div>
+    ${cockpit.map(m => personRow(m)).join('')}
+    ${cabin.length ? `<details><summary>Kabine (${cabin.length})</summary>${cabin.map(m => personRow(m)).join('')}</details>` : ''}</section>`;
+}
+
+function showFlight(id) {
+  const f = byId(id); if (!f) return;
+  const A = airport(f.dep), B = airport(f.arr), b = block(f);
+  const fact = (l, v) => `<div><span>${esc(l)}</span><b>${esc(v)}</b></div>`;
+  openSheet(`<div class="sheet-bar"><button class="link-btn" data-act="close">Schließen</button><h2>${esc(f.flightNumber || 'Flug')}</h2><button class="link-btn" data-act="edit" data-id="${esc(f.id)}">Bearbeiten</button></div>
+    <div class="stack-v">
+    <section class="dhero"><div class="top"><span>${weekdayDate(f.off)} · UTC</span>${f.planned ? '<span class="badge">Planzeiten</span>' : ''}</div>
+      <div class="ends"><div class="ap"><b>${esc(f.dep)}</b><span>${esc(A?.name || '')}</span><i>${time(f.off)}</i></div>
+        <div class="mid">✈<br>${hhmm(b)}</div>
+        <div class="ap" style="text-align:right"><b>${esc(f.arr)}</b><span>${esc(B?.name || '')}</span><i>${time(f.on)}</i></div></div></section>
+    <section class="card"><h3>Flugzeiten</h3><div class="facts">
+      ${fact('Block', hhmm(b))}${fact(FUNCTIONS[f.fn]?.[0] || 'PIC', hhmm(b))}${fact(f.mp ? 'Multi-Pilot' : f.me ? 'SP ME' : 'SP SE', hhmm(b))}
+      ${fact('Nacht' + (f.nightManual ? '' : ' (auto)'), hhmm(f.night))}${fact('IFR', hhmm(f.ifr))}${fact('PF/PM', f.pf ? 'PF' : 'PM')}
+      ${fact('Starts T/N', `${f.toD || 0} / ${f.toN || 0}`)}${fact('Landungen T/N', `${f.ldD || 0} / ${f.ldN || 0}`)}${fact('Airborne', f.to && f.ldg ? `${time(f.to)}–${time(f.ldg)}` : '–')}
+    </div></section>
+    <section class="card"><h3>Luftfahrzeug</h3><div class="facts">${fact('Muster', f.type)}${fact('Kennzeichen', f.reg || '–')}${fact('PIC', f.picName)}</div></section>
+    ${f.crew?.length ? crewCard(f.crew) : ''}
+    ${f.hotel ? `<section class="card"><h3>Hotel</h3>${esc(f.hotel)}</section>` : ''}
+    ${f.remarks ? `<section class="card"><h3>Bemerkungen</h3>${esc(f.remarks)}</section>` : ''}
+    ${f.planned ? `<button class="btn primary" data-act="confirm" data-id="${esc(f.id)}">Als geflogen bestätigen</button><div class="fs-f">Prüfe vorher die Off-/On-Block-Zeiten und Landungen unter „Bearbeiten“. Der Dienstplan enthält nur Planzeiten.</div>` : ''}
+    <button class="btn danger" data-act="delete" data-id="${esc(f.id)}">Flug löschen</button>
+    </div>`);
+}
+
+function showPerson(pk) {
+  const fs = S.flights.filter(f => (f.crew || []).some(m => memberId(m) === pk)).sort((a, b) => b.off - a.off);
+  const m = fs[0]?.crew.find(x => memberId(x) === pk); if (!m) return;
+  openSheet(`<div class="sheet-bar"><button class="link-btn" data-act="close">Schließen</button><h2>${esc(displayName(m.name))}</h2><span style="width:70px"></span></div>
+    <div class="stack-v"><section class="card">${personRow(m)}<div class="facts" style="margin-top:12px">
+      <div><span>PK-Nummer</span><b>${esc(m.pk || '–')}</b></div><div><span>Seniority</span><b>${esc(m.sen ?? '–')}</b></div><div><span>Homebase</span><b>${esc(m.base || '–')}</b></div>
+      <div><span>Gemeinsame Flüge</span><b>${fs.length}</b></div><div><span>Gemeinsame Zeit</span><b>${hhmm(fs.reduce((s, f) => s + block(f), 0))}</b></div></div></section>
+    <section class="card" style="padding:4px 14px">${fs.map(flightRow).join('')}</section></div>`);
+}
+
+/* ---------- Editor ---------- */
+function newDraft() {
+  const now = Date.now(), off = now - (now % 60000);
+  return { id: null, flightNumber: '', dep: S.settings.base || '', arr: '', off, on: off + 3600000, to: null, ldg: null, airborne: false,
+    type: 'A339', reg: '', mp: true, me: true, picName: 'SELF', fn: 'pic', ifrAll: true, ifr: 0, night: 0, nightManual: false,
+    pf: false, toD: 0, toN: 0, ldD: 0, ldN: 0, crewCode: '', hotel: '', remarks: '', crew: [], planned: false, source: 'manual' };
+}
+
+function editFlight(id) {
+  const f = id ? byId(id) : null;
+  const d = f ? { ...structuredClone(f), airborne: !!(f.to && f.ldg), ifrAll: f.ifr === block(f) } : newDraft();
+  const row = (label, input, cls = '') => `<div class="field ${cls}"><label>${label}</label>${input}</div>`;
+  const txt = (k, ph = '', extra = '') => `<input data-k="${k}" value="${esc(d[k] ?? '')}" placeholder="${esc(ph)}" ${extra}>`;
+  const chk = k => `<input type="checkbox" class="switch" data-k="${k}" ${d[k] ? 'checked' : ''}>`;
+  const step = k => `<div class="stepper"><button type="button" data-step="${k}" data-d="-1" aria-label="weniger">−</button><b id="st-${k}">${d[k] || 0}</b><button type="button" data-step="${k}" data-d="1" aria-label="mehr">+</button></div>`;
+
+  openSheet(`<div class="sheet-bar"><button class="link-btn" data-act="close">Abbrechen</button><h2>${f ? 'Flug bearbeiten' : 'Neuer Flug'}</h2><button class="link-btn" id="saveBtn">Sichern</button></div>
+  <form class="form" id="ed" novalidate>
+    <div><div class="fs-h">Flug</div><div class="fs">
+      ${row('Flugnummer', txt('flightNumber', 'DE2114', 'autocapitalize="characters"'))}
+      ${row('Von', txt('dep', 'FRA', 'autocapitalize="characters" maxlength="4" class="mono"'))}
+      ${row('Nach', txt('arr', 'CUN', 'autocapitalize="characters" maxlength="4" class="mono"'))}
+      ${row('Planzeiten (unbestätigt)', chk('planned'))}
+    </div></div>
+    <div><div class="fs-h">Zeiten (UTC)</div><div class="fs">
+      ${row('Off-Block Datum', `<input type="date" id="offD" value="${isoDay(d.off)}">`)}
+      ${row('Off-Block Zeit', `<input type="time" id="offT" value="${time(d.off)}">`)}
+      ${row('On-Block Datum', `<input type="date" id="onD" value="${isoDay(d.on)}">`)}
+      ${row('On-Block Zeit', `<input type="time" id="onT" value="${time(d.on)}">`)}
+      ${row('Start-/Landezeit erfassen', chk('airborne'))}
+      <div id="airRows" ${d.airborne ? '' : 'hidden'}>
+        ${row('Takeoff', `<input type="time" id="toT" value="${d.to ? time(d.to) : time(d.off)}">`)}
+        ${row('Landung', `<input type="time" id="ldT" value="${d.ldg ? time(d.ldg) : time(d.on)}">`)}
+      </div>
+      ${row('Blockzeit', '<span class="val" id="blk"></span>')}
+    </div><div class="fs-f err" id="timeErr"></div></div>
+    <div><div class="fs-h">Luftfahrzeug</div><div class="fs">
+      ${row('Muster (ICAO)', txt('type', 'A339', 'autocapitalize="characters"'))}
+      ${row('Kennzeichen', txt('reg', 'D-ANRM', 'autocapitalize="characters"'))}
+      ${row('Multi-Pilot', chk('mp'))}
+      <div id="meRow" ${d.mp ? 'hidden' : ''}>${row('Mehrmotorig (ME)', chk('me'))}</div>
+    </div></div>
+    <div><div class="fs-h">Funktion</div><div class="fs">
+      ${row('Funktion', `<select data-k="fn">${Object.entries(FUNCTIONS).map(([k, v]) => `<option value="${k}" ${d.fn === k ? 'selected' : ''}>${v[1]}</option>`).join('')}</select>`)}
+      ${row('Name PIC', txt('picName', 'SELF'))}
+    </div></div>
+    <div><div class="fs-h">Betriebsbedingungen</div><div class="fs">
+      ${row('IFR = gesamte Blockzeit', chk('ifrAll'))}
+      <div id="ifrRow" ${d.ifrAll ? 'hidden' : ''}>${row('IFR (H:MM)', `<input id="ifr" inputmode="numeric" value="${hhmm(d.ifr)}">`)}</div>
+      ${row('Nacht (berechnet)', '<span class="val" id="nightAuto"></span>')}
+      ${row('Nachtzeit manuell', chk('nightManual'))}
+      <div id="nightRow" ${d.nightManual ? '' : 'hidden'}>${row('Nacht (H:MM)', `<input id="night" inputmode="numeric" value="${hhmm(d.night)}">`)}</div>
+    </div><div class="fs-f" id="nightNote">Nacht = Sonne mehr als 6° unter dem Horizont, berechnet entlang der Großkreisroute.</div></div>
+    <div><div class="fs-h">Starts & Landungen</div><div class="fs">
+      ${row('Pilot Flying', chk('pf'))}
+      ${row('Starts Tag', step('toD'))}${row('Starts Nacht', step('toN'))}
+      ${row('Landungen Tag', step('ldD'))}${row('Landungen Nacht', step('ldN'))}
+    </div></div>
+    <div><div class="fs-h">Crew</div><div class="fs"><div id="crewEd"></div>
+      <div class="field"><input id="cName" placeholder="NACHNAME, VORNAME" style="text-align:left" autocapitalize="characters">
+        <select id="cRank" style="flex:none;width:auto">${['CP', 'FO', 'SO', 'PU', 'ST'].map(r => `<option ${r === 'FO' ? 'selected' : ''}>${r}</option>`).join('')}</select>
+        <button type="button" class="link-btn" id="cAdd">Hinzufügen</button></div>
+    </div></div>
+    <div><div class="fs-h">Sonstiges</div><div class="fs">
+      ${row('Hotel', txt('hotel'))}
+      <div class="field col"><label>Bemerkungen</label><textarea data-k="remarks">${esc(d.remarks)}</textarea></div>
+    </div></div>
+  </form>`, p => bindEditor(p, d, f));
+}
+
+function bindEditor(p, d, existing) {
+  const form = $('#ed', p);
+  const val = id => $('#' + id, p).value;
+  const readTimes = () => {
+    d.off = fromParts(val('offD'), val('offT'));
+    d.on = fromParts(val('onD'), val('onT'));
+    if (d.airborne && d.off && d.on) {
+      let to = fromParts(isoDay(d.off), val('toT')); if (to < d.off) to += DAY;
+      let ld = fromParts(isoDay(d.on), val('ldT')); if (ld > d.on) ld -= DAY;
+      d.to = to; d.ldg = ld;
+    } else { d.to = null; d.ldg = null; }
+  };
+  const night = () => d.off && d.on ? computeNight(d.dep, d.arr, d.off, d.on, d.to, d.ldg) : null;
+  const refresh = () => {
+    readTimes();
+    const ok = d.off && d.on && d.on > d.off;
+    $('#blk', p).textContent = ok ? hhmm(block(d)) : '–';
+    $('#timeErr', p).textContent = d.off && d.on && !ok ? 'On-Block muss nach Off-Block liegen.' : '';
+    const n = ok ? night() : null;
+    $('#nightAuto', p).textContent = n ? hhmm(n.night) : '–';
+    $('#nightNote', p).textContent = !n && d.dep && d.arr && ok ? 'Flughafen nicht in der Datenbank – Nachtzeit bitte manuell eintragen.' : 'Nacht = Sonne mehr als 6° unter dem Horizont, berechnet entlang der Großkreisroute.';
+    $('#nightRow', p).hidden = !(d.nightManual || (!n && ok));
+    $('#airRows', p).hidden = !d.airborne;
+    $('#ifrRow', p).hidden = d.ifrAll;
+    $('#meRow', p).hidden = d.mp;
+    $('#saveBtn', p).disabled = !(ok && d.dep && d.arr);
+    return n;
+  };
+  const pfDefaults = () => {
+    d.toD = d.toN = d.ldD = d.ldN = 0;
+    if (d.pf) { const n = night(); n?.toNight ? d.toN = 1 : d.toD = 1; n?.ldgNight ? d.ldN = 1 : d.ldD = 1; }
+    for (const k of ['toD', 'toN', 'ldD', 'ldN']) $('#st-' + k, p).textContent = d[k];
+  };
+  const drawCrew = () => {
+    $('#crewEd', p).innerHTML = d.crew.map((m, i) => `<div class="field"><span>${esc(displayName(m.name))} <span class="muted small">${esc(m.rank)}</span></span><button type="button" class="link-btn" data-rm="${i}" style="color:var(--bad)">Entfernen</button></div>`).join('');
+  };
+  form.addEventListener('input', e => {
+    const k = e.target.dataset.k;
+    if (k) {
+      d[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+      if (['dep', 'arr', 'flightNumber', 'type', 'reg'].includes(k)) d[k] = d[k].toUpperCase().trim();
+    }
+    refresh();
+    if (k === 'pf') pfDefaults();
+  });
+  form.addEventListener('click', e => {
+    const s = e.target.closest('[data-step]');
+    if (s) { const k = s.dataset.step; d[k] = Math.max(0, (d[k] || 0) + Number(s.dataset.d)); $('#st-' + k, p).textContent = d[k]; }
+    const rm = e.target.closest('[data-rm]');
+    if (rm) { d.crew.splice(Number(rm.dataset.rm), 1); drawCrew(); }
+  });
+  $('#cAdd', p).addEventListener('click', () => {
+    const name = val('cName').trim().toUpperCase(); if (!name) return;
+    d.crew.push({ pk: '', rank: val('cRank'), ar: '', name, sen: null, base: '' });
+    $('#cName', p).value = ''; drawCrew();
+  });
+  form.addEventListener('submit', e => e.preventDefault());
+  $('#saveBtn', p).addEventListener('click', async () => {
+    const n = refresh();
+    if (!(d.off && d.on && d.on > d.off && d.dep && d.arr)) return;
+    const b = block(d);
+    const ifrIn = parseHHMM(val('ifr')), nightIn = parseHHMM(val('night'));
+    const f = {
+      id: d.id || db.uid(), source: d.source || 'manual', flightNumber: d.flightNumber, dep: d.dep, arr: d.arr,
+      off: d.off, on: d.on, to: d.to, ldg: d.ldg, type: d.type || 'A339', reg: d.reg, mp: !!d.mp, me: d.mp ? true : !!d.me,
+      picName: d.picName || 'SELF', fn: d.fn, ifr: d.ifrAll ? b : Math.min(ifrIn ?? 0, b),
+      nightManual: !!(d.nightManual || !n), night: (d.nightManual || !n) ? Math.min(nightIn ?? 0, b) : n.night,
+      pf: !!d.pf, toD: d.toD || 0, toN: d.toN || 0, ldD: d.ldD || 0, ldN: d.ldN || 0,
+      crewCode: d.crewCode || '', hotel: d.hotel || '', remarks: d.remarks || '', crew: d.crew || [], planned: !!d.planned,
+    };
+    await db.put('flights', f);
+    await load(); closeSheet(); render(); toast('Gesichert');
+  });
+  drawCrew(); refresh();
+}
+
+/* ---------- Einstellungen ---------- */
+const OPEN_FIELDS = [['block', 'Gesamt'], ['pic', 'PIC'], ['picus', 'PICUS'], ['copilot', 'Co-Pilot'], ['dual', 'Dual'], ['instructor', 'Instructor'],
+  ['mp', 'Multi-Pilot'], ['spSE', 'Single-Pilot SE'], ['spME', 'Single-Pilot ME'], ['night', 'Nacht'], ['ifr', 'IFR']];
+const OPEN_COUNTS = [['flights', 'Flüge'], ['toD', 'Starts Tag'], ['toN', 'Starts Nacht'], ['ldD', 'Landungen Tag'], ['ldN', 'Landungen Nacht']];
+
+async function showSettings() {
+  const s = S.settings, o = opening();
+  const persisted = await navigator.storage?.persisted?.().catch(() => false);
+  const row = (label, input) => `<div class="field"><label>${label}</label>${input}</div>`;
+  openSheet(`<div class="sheet-bar"><span style="width:70px"></span><h2>Einstellungen</h2><button class="link-btn" data-act="close">Fertig</button></div>
+  <div class="form">
+    <div><div class="fs-h">Pilot</div><div class="fs">
+      ${row('Name', `<input data-s="name" value="${esc(s.name)}" placeholder="Vorname Nachname">`)}
+      ${row('Lizenznummer', `<input data-s="licence" value="${esc(s.licence)}" placeholder="DE.FCL.…">`)}
+      ${row('Personalnummer (PK)', `<input data-s="pk" value="${esc(s.pk)}" autocapitalize="characters">`)}
+      ${row('Homebase', `<input data-s="base" value="${esc(s.base)}" autocapitalize="characters" maxlength="4">`)}
+    </div></div>
+    <div><div class="fs-h">Dienstplan</div>
+      <label class="btn primary">Cube-Dienstplan (PDF) importieren<input type="file" id="roster" accept="application/pdf,.pdf" hidden></label>
+      <div class="fs-f">In Cube den Monat als PDF exportieren und hier auswählen. Flüge kommen als „Plan“ herein; bestätige sie nach dem Flug. Bereits bestätigte Flüge werden nicht überschrieben.</div></div>
+    <div><div class="fs-h">Übertrag aus bisherigem Flugbuch</div><div class="fs">
+      ${OPEN_FIELDS.map(([k, l]) => row(l + ' (H:MM)', `<input data-o="${k}" inputmode="numeric" value="${hhmm(o[k])}">`)).join('')}
+      ${OPEN_COUNTS.map(([k, l]) => row(l, `<input data-c="${k}" inputmode="numeric" value="${o[k] || 0}">`)).join('')}
+    </div><div class="fs-f">Summen der letzten Seite deines Papierflugbuchs. Sie fließen in die Gesamtsummen und als „Total from previous pages“ in den Ausdruck ein.</div></div>
+    <div><div class="fs-h">Flugbuch</div>
+      <button class="btn" data-act="print">Flugbuch drucken / als PDF sichern</button>
+      <div class="fs-f">Seiten im EASA-Layout (AMC1 FCL.050) mit Seitensummen, Übertrag und Unterschriftszeile. Im Druckdialog „Teilen → In Dateien sichern“ für ein PDF.</div></div>
+    <div><div class="fs-h">Datensicherung</div>
+      <div class="stack-v"><button class="btn" data-act="backup">Sicherung als Datei exportieren</button>
+      <label class="btn">Sicherung importieren<input type="file" id="restore" accept="application/json,.json" hidden></label></div>
+      <div class="fs-f">Deine Daten liegen nur auf diesem Gerät${persisted ? ' (dauerhaft gespeichert)' : ''}. Exportiere regelmäßig eine Sicherung, z. B. in iCloud Drive.</div></div>
+    <div><div class="fs-h">Daten</div><div class="stack-v">
+      <button class="btn" data-act="sample">Beispieldaten laden</button>
+      <button class="btn" data-act="unsample">Beispieldaten entfernen</button>
+      <button class="btn danger" data-act="wipe">Alle Flüge und Diensttage löschen</button></div></div>
+    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.3 (Web-App).</p>
+  </div>`, p => {
+    p.addEventListener('input', e => {
+      const t = e.target;
+      if (t.dataset.s) { S.settings[t.dataset.s] = t.dataset.s === 'base' ? t.value.toUpperCase().trim() : t.value; saveSettings(); }
+      if (t.dataset.o || t.dataset.c) {
+        const op = { ...opening() };
+        if (t.dataset.o) { const v = parseHHMM(t.value); if (v == null) return; op[t.dataset.o] = v; }
+        else op[t.dataset.c] = Math.max(0, parseInt(t.value, 10) || 0);
+        S.settings.opening = op; saveSettings();
+      }
+    });
+    $('#restore', p).addEventListener('change', restore);
+    $('#roster', p).addEventListener('change', importRoster);
+  });
+  sheetClose = render;
+}
+
+function backup() {
+  const data = { app: 'flybook', version: 1, exported: new Date().toISOString(), settings: S.settings, flights: S.flights, duties: S.duties };
+  const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `flybook-sicherung-${isoDay(Date.now())}.json`;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+async function restore(e) {
+  const file = e.target.files?.[0]; if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (data.app !== 'flybook' || !Array.isArray(data.flights)) throw new Error('format');
+    await db.putMany('flights', data.flights);
+    await db.putMany('duties', data.duties || []);
+    if (data.settings) { S.settings = { ...S.settings, ...data.settings }; saveSettings(); }
+    await load(); closeSheet(); render(); toast(`${data.flights.length} Flüge importiert`);
+  } catch { toast('Datei ist keine Flybook-Sicherung'); }
+}
+
+let pdfjs = null;
+async function importRoster(e) {
+  const file = e.target.files?.[0]; if (!file) return;
+  toast('Dienstplan wird gelesen …');
+  try {
+    if (!pdfjs) {
+      pdfjs = await import('../vendor/pdfjs/pdf.min.mjs');
+      pdfjs.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
+    }
+    const { importCubePdf } = await import('./cube-import.js');
+    const r = await importCubePdf(await file.arrayBuffer(), pdfjs);
+    const existing = new Map(S.flights.map(f => [f.id, f]));
+    let added = 0, updated = 0, kept = 0;
+    const out = [];
+    for (const f of r.flights) {
+      const old = existing.get(f.id);
+      if (old && !old.planned) { kept++; continue; }
+      const n = computeNight(f.dep, f.arr, f.off, f.on);
+      if (n) { f.night = n.night; f.nightManual = false; } else { f.nightManual = true; }
+      f.ifr = block(f);
+      if (old) { // eigene Angaben behalten
+        Object.assign(f, { pf: old.pf, toD: old.toD, toN: old.toN, ldD: old.ldD, ldN: old.ldN, remarks: old.remarks || f.remarks });
+        updated++;
+      } else added++;
+      out.push(f);
+    }
+    await db.putMany('flights', out);
+    await db.putMany('duties', r.duties || []);
+    if (!S.settings.pk && r.pk) { S.settings.pk = r.pk; saveSettings(); }
+    if (r.year && r.month) { S.month = Date.UTC(r.year, r.month - 1, 1); }
+    await load(); closeSheet(); location.hash = 'kalender'; render();
+    const msg = `${added} neu, ${updated} aktualisiert${kept ? `, ${kept} bestätigte behalten` : ''}, ${(r.duties || []).length} Diensttage`;
+    toast(msg);
+    if (r.warnings?.length) console.warn('Import-Hinweise', r.warnings);
+  } catch (err) {
+    toast('Import fehlgeschlagen: ' + (err?.message || err));
+  }
+  e.target.value = '';
+}
+
+async function loadSample() {
+  const s = sampleData();
+  await db.putMany('flights', s.flights); await db.putMany('duties', s.duties);
+  if (!S.settings.pk) { S.settings.pk = s.pk; saveSettings(); }
+  await load();
+}
+
+/* ---------- Druck (EASA-Layout) ---------- */
+function printLogbook() {
+  const list = flown().sort((a, b) => a.off - b.off);
+  const per = 18, pages = Math.max(1, Math.ceil(list.length / per));
+  const PC = [
+    ['1 DATE', '', f => easaDate(f.off), null, 7], ['2 DEPARTURE', 'PLACE', f => f.dep, null, 4.5], ['2 DEPARTURE', 'TIME', f => time(f.off), null, 4.5],
+    ['3 ARRIVAL', 'PLACE', f => f.arr, null, 4.5], ['3 ARRIVAL', 'TIME', f => time(f.on), null, 4.5],
+    ['4 AIRCRAFT', 'TYPE', f => f.type, null, 5], ['4 AIRCRAFT', 'REG', f => f.reg, null, 6.5],
+    ...COLS.slice(7, 11).map(c => [c[0].replace('5 Single-Pilot', '5 SINGLE PILOT TIME').replace(/^6$/, '6 MULTI-PILOT').replace(/^7$/, '7 TOTAL TIME'), c[1] === 'Multi-Pilot' || c[1] === 'Gesamt' ? '' : c[1], c[2], c[3], 5]),
+    ['8 NAME PIC', '', f => f.picName, null, 10],
+    ['9 LANDINGS', 'DAY', COLS[12][2], COLS[12][3], 3.5, true], ['9 LANDINGS', 'NIGHT', COLS[13][2], COLS[13][3], 3.5, true],
+    ['10 OPERATIONAL CONDITION TIME', 'NIGHT', COLS[14][2], COLS[14][3], 5], ['10 OPERATIONAL CONDITION TIME', 'IFR', COLS[15][2], COLS[15][3], 5],
+    ['11 PILOT FUNCTION TIME', 'PIC', COLS[16][2], COLS[16][3], 5], ['11 PILOT FUNCTION TIME', 'CO-PILOT', COLS[17][2], COLS[17][3], 5],
+    ['11 PILOT FUNCTION TIME', 'DUAL', COLS[18][2], COLS[18][3], 5], ['11 PILOT FUNCTION TIME', 'INSTRUCTOR', COLS[19][2], COLS[19][3], 5],
+    ['12 REMARKS AND ENDORSEMENTS', '', f => remarksText(f), null, 16],
+  ];
+  const head = (() => {
+    const g = []; let i = 0;
+    while (i < PC.length) { let j = i; while (j < PC.length && PC[j][0] === PC[i][0]) j++; const sub = PC.slice(i, j).some(c => c[1]); g.push(`<th colspan="${j - i}" ${sub ? '' : 'rowspan="2"'}>${PC[i][0]}</th>`); i = j; }
+    return `<tr>${g.join('')}</tr><tr>${PC.filter(c => c[1]).map(c => `<th>${c[1]}</th>`).join('')}</tr>`;
+  })();
+  const fmtT = (c, t) => c[3] ? (c[5] ? String(c[3](t) || '') : (c[3](t) ? hhmm(c[3](t)) : '')) : '';
+  let brought = opening(), html = '';
+  for (let p = 0; p < pages; p++) {
+    const chunk = list.slice(p * per, p * per + per);
+    const pt = totals(chunk);
+    const rows = Array.from({ length: per }, (_, i) => chunk[i]).map(f => `<tr>${PC.map(c => `<td class="${c[3] ? 'r' : ''}">${f ? esc(c[2](f)) : ''}</td>`).join('')}</tr>`).join('');
+    const foot = [['TOTAL THIS PAGE', pt], ['TOTAL FROM PREVIOUS PAGES', brought], ['TOTAL TIME', addTotals(brought, pt)]]
+      .map(([l, t]) => `<tr><td colspan="7" class="r">${l}</td>${PC.slice(7).map(c => `<td class="r">${fmtT(c, t)}</td>`).join('')}</tr>`).join('');
+    brought = addTotals(brought, pt);
+    html += `<div class="pp"><h4><span>PILOT LOGBOOK</span><span>${esc([S.settings.name, S.settings.licence && 'Licence ' + S.settings.licence].filter(Boolean).join(' · '))}</span></h4>
+      <table><colgroup>${PC.map(c => `<col style="width:${c[4]}%">`).join('')}</colgroup><thead>${head}</thead><tbody>${rows}</tbody><tfoot>${foot}</tfoot></table>
+      <div class="sig"><div>I certify that the entries in this log are true.</div><div><span>PILOT'S SIGNATURE</span></div><div>Page ${p + 1} / ${pages}</div></div></div>`;
+  }
+  $('#print').innerHTML = html;
+  setTimeout(() => window.print(), 50);
+}
+
+/* ---------- Router & Events ---------- */
+const VIEWS = {
+  uebersicht: ['Übersicht', viewOverview],
+  kalender: ['Kalender', viewCalendar],
+  fluege: ['Flüge', viewFlights],
+  crew: ['Crew', viewCrew],
+};
+function current() { const h = location.hash.slice(1); return VIEWS[h] ? h : 'uebersicht'; }
+
+function render() {
+  const v = current();
+  $$('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === v));
+  $('#title').textContent = v === 'uebersicht' && S.settings.name ? S.settings.name : VIEWS[v][0];
+  $('#topActions').innerHTML = (v === 'kalender' ? '<button class="icon-btn" data-act="today" aria-label="Heute" style="width:auto;padding:0 14px;border-radius:20px;font-weight:600">Heute</button>' : '')
+    + (v === 'fluege' ? `<button class="icon-btn" data-act="print" aria-label="Drucken">${ICON.print}</button>` : '')
+    + `<button class="icon-btn primary" data-act="new" aria-label="Flug erfassen">${ICON.plus}</button>`
+    + `<button class="icon-btn" data-act="settings" aria-label="Einstellungen">${ICON.gear}</button>`;
+  $('#view').innerHTML = VIEWS[v][1]();
+  document.title = `Flybook · ${VIEWS[v][0]}`;
+  if (v === 'fluege') $('#fsearch').addEventListener('input', e => { S.fsearch = e.target.value; $('#flist').innerHTML = S.fmode === 'list' ? flightList() : easaTable(); });
+  if (v === 'crew') {
+    $('#csearch').addEventListener('input', e => { S.csearch = e.target.value; $('#clist').innerHTML = crewList(); });
+    $('#cockpit').addEventListener('change', e => { S.cockpit = e.target.checked; $('#clist').innerHTML = crewList(); });
+  }
+  if (v === 'kalender') swipe($('#calCard'), dir => { S.month = addMonths(S.month, dir); render(); });
+}
+
+function swipe(el, fn) {
+  let x0 = null, y0 = null;
+  el.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+  el.addEventListener('touchend', e => {
+    if (x0 == null) return;
+    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) fn(dx < 0 ? 1 : -1);
+    x0 = null;
+  });
+}
+
+let pendingDelete = null;
+document.addEventListener('click', async e => {
+  const el = e.target.closest('[data-act]'); if (!el) return;
+  const a = el.dataset.act;
+  switch (a) {
+    case 'range': S.range = el.dataset.v; render(); break;
+    case 'fmode': S.fmode = el.dataset.v; render(); break;
+    case 'cmode': S.cmode = el.dataset.v; render(); break;
+    case 'month': S.month = addMonths(S.month, Number(el.dataset.v)); render(); break;
+    case 'today': S.month = monthStart(Date.now()); S.sel = dayStart(Date.now()); render(); break;
+    case 'day': S.sel = Number(el.dataset.day); render(); break;
+    case 'flight': showFlight(el.dataset.id); break;
+    case 'person': showPerson(el.dataset.pk); break;
+    case 'new': editFlight(null); break;
+    case 'edit': editFlight(el.dataset.id); break;
+    case 'close': closeSheet(); break;
+    case 'settings': showSettings(); break;
+    case 'print': printLogbook(); break;
+    case 'backup': backup(); break;
+    case 'confirm': {
+      const f = byId(el.dataset.id); if (!f) break;
+      await db.put('flights', { ...f, planned: false }); await load(); showFlight(f.id); render(); toast('Flug bestätigt'); break;
+    }
+    case 'delete':
+      if (pendingDelete !== el.dataset.id) { pendingDelete = el.dataset.id; el.textContent = 'Zum Löschen nochmals tippen'; return; }
+      await db.remove('flights', el.dataset.id); pendingDelete = null; await load(); closeSheet(); render(); toast('Flug gelöscht'); break;
+    case 'sample': await loadSample(); toast('Beispieldaten geladen'); break;
+    case 'unsample':
+      for (const f of S.flights.filter(f => f.source === 'sample')) await db.remove('flights', f.id);
+      for (const d of S.duties.filter(d => d.source === 'sample')) await db.remove('duties', d.id);
+      await load(); toast('Beispieldaten entfernt'); break;
+    case 'wipe':
+      if (el.dataset.armed !== '1') { el.dataset.armed = '1'; el.textContent = 'Wirklich alles löschen? Nochmals tippen'; return; }
+      await db.clear('flights'); await db.clear('duties'); await load(); toast('Alles gelöscht'); el.dataset.armed = ''; el.textContent = 'Alle Flüge und Diensttage löschen'; break;
+  }
+});
+addEventListener('hashchange', () => { closeSheet(); render(); scrollTo(0, 0); });
+addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.hidden) closeSheet(); });
+
+/* ---------- Start ---------- */
+(async () => {
+  try {
+    await load();
+    if (!S.settings.seeded) {
+      if (!S.flights.length) await loadSample();
+      S.settings.seeded = true; saveSettings();
+    }
+    db.persist();
+  } catch (err) {
+    $('#view').innerHTML = `<div class="empty">Speicher nicht verfügbar (${esc(err?.message || err)}). Im privaten Modus kann Flybook keine Daten sichern.</div>`;
+  }
+  render();
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+})();

@@ -352,7 +352,7 @@ function crewMatches(m) {
 function people() {
   const map = new Map();
   for (const f of S.flights) for (const m of f.crew || []) {
-    if (S.settings.pk && m.pk === S.settings.pk) continue;
+    if (m.self || (S.settings.pk && m.pk === S.settings.pk)) continue;
     const k = memberId(m);
     if (!map.has(k)) map.set(k, { m, flights: [] });
     map.get(k).flights.push(f);
@@ -366,7 +366,7 @@ function crewList() {
       const crew = t.crew.filter(crewMatches);
       if (!crew.length) return '';
       return `<div class="group-h"><span><i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${t.color};margin-right:6px"></i>${esc(t.title)}</span><span>${shortDate(t.start)}–${shortDate(t.end)}</span></div>
-        <section class="card" style="padding:4px 14px">${crew.map(m => personRow(m, m.pk && m.pk === S.settings.pk ? 'Du' : undefined)).join('')}</section>`;
+        <section class="card" style="padding:4px 14px">${crew.map(m => personRow(m, m.self || (m.pk && m.pk === S.settings.pk) ? 'Du' : undefined)).join('')}</section>`;
     }).join('');
     return html || '<div class="empty">Keine Crew gefunden.</div>';
   }
@@ -643,7 +643,7 @@ async function showSettings() {
       <div class="fs-f">Deine Daten liegen nur auf diesem Gerät${persisted ? ' (dauerhaft gespeichert)' : ''}. Exportiere regelmäßig eine Sicherung, z. B. in iCloud Drive.</div></div>
     <div><div class="fs-h">Daten</div><div class="stack-v">
       <button class="btn danger" data-act="wipe">Alle Flüge und Diensttage löschen</button></div></div>
-    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.6.1 (Web-App).</p>
+    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.6.2 (Web-App).</p>
   </div>`, p => {
     p.addEventListener('input', e => {
       const t = e.target;
@@ -685,11 +685,26 @@ async function restore(e) {
 }
 
 let pdfjs = null;
+/** Eigenen Eintrag in die Crewliste setzen (OFFBLOCK führt einen selbst nicht in der Crew). */
+function selfMember(f) {
+  const pk = S.settings.pk || '';
+  const known = pk && S.flights.flatMap(x => x.crew || []).find(m => m.pk === pk && m.name.includes(','));
+  const name = known?.name || (S.settings.name ? S.settings.name.toUpperCase() : 'ICH');
+  return { pk, rank: f.fn === 'copilot' ? 'FO' : 'CP', ar: '', name, sen: known?.sen ?? null, base: known?.base || S.settings.base || '', self: true };
+}
+function addSelf(f) {
+  f.crew = f.crew || [];
+  if (f.crew.some(m => m.self || (S.settings.pk && m.pk === S.settings.pk))) return false;
+  f.crew.unshift(selfMember(f));
+  return true;
+}
+
 async function importOffblock(e) {
   const file = e.target.files?.[0]; if (!file) return;
   try {
     const { parseOffblockCsv } = await import('./offblock-import.js');
     const r = parseOffblockCsv(await file.text(), { pk: S.settings.pk, name: S.settings.name });
+    r.flights.forEach(addSelf); r.sims.forEach(addSelf);
     // Gleiche Flüge aus dem Cube-Import ersetzen (gleiche Flugnummer, gleicher Abflugort, Abflug ±6 h)
     const replaced = [];
     for (const f of r.flights) {
@@ -877,6 +892,9 @@ addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.hidden) clos
     for (const [st, id] of junk) await db.remove(st, id);
     if (S.settings.pk === '100001A') { S.settings.pk = ''; saveSettings(); }
     if (junk.length) await load();
+    // Bereits importierte OFFBLOCK-Daten: sich selbst in die Crewliste aufnehmen
+    const fix = [...S.flights, ...S.sims].filter(f => f.source === 'offblock' && addSelf(f));
+    if (fix.length) { await db.putMany('flights', fix); await load(); }
     db.persist();
   } catch (err) {
     $('#view').innerHTML = `<div class="empty">Speicher nicht verfügbar (${esc(err?.message || err)}). Im privaten Modus kann Flybook keine Daten sichern.</div>`;

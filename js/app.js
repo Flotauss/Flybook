@@ -643,7 +643,7 @@ async function showSettings() {
       <div class="fs-f">Deine Daten liegen nur auf diesem Gerät${persisted ? ' (dauerhaft gespeichert)' : ''}. Exportiere regelmäßig eine Sicherung, z. B. in iCloud Drive.</div></div>
     <div><div class="fs-h">Daten</div><div class="stack-v">
       <button class="btn danger" data-act="wipe">Alle Flüge und Diensttage löschen</button></div></div>
-    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.6.2 (Web-App).</p>
+    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.6.3 (Web-App).</p>
   </div>`, p => {
     p.addEventListener('input', e => {
       const t = e.target;
@@ -893,7 +893,15 @@ addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.hidden) clos
     if (S.settings.pk === '100001A') { S.settings.pk = ''; saveSettings(); }
     if (junk.length) await load();
     // Bereits importierte OFFBLOCK-Daten: sich selbst in die Crewliste aufnehmen
-    const fix = [...S.flights, ...S.sims].filter(f => f.source === 'offblock' && addSelf(f));
+    const fix = [...S.flights, ...S.sims].filter(f => {
+      if (f.source !== 'offblock') return false;
+      let changed = addSelf(f);
+      if (f.fn === 'pic' && f.picName && f.picName !== 'SELF') {
+        const m = f.crew.find(c => c.name === f.picName && !c.self); if (m) m.ar = 'Ausbilder';
+        f.picName = 'SELF'; changed = true;
+      }
+      return changed;
+    });
     if (fix.length) { await db.putMany('flights', fix); await load(); }
     db.persist();
   } catch (err) {

@@ -67,7 +67,7 @@ function parseCrew(r, self) {
   const crew = [];
   const isSelf = (pk, name) => (self.pk && pk === self.pk) || (self.name && name.toLowerCase() === self.name.toLowerCase());
   const add = (m) => { if (m.name && !isSelf(m.pk, m.name) && !crew.some(c => (c.pk && c.pk === m.pk) || c.name === m.name)) crew.push(m); };
-  if (r.PIC && r.PIC !== 'Ich') add({ pk: '', rank: 'CP', ar: '', name: r.PIC, sen: null, base: '' });
+  if (r.PIC && r.PIC !== 'Ich') add({ pk: '', rank: 'CP', ar: mins(r.pic_time) ? 'Ausbilder' : '', name: r.PIC, sen: null, base: '' });
   for (const n of (r.SFO || '').split(',').map(s => s.trim()).filter(Boolean)) add({ pk: '', rank: 'FO', ar: 'SF', name: n, sen: null, base: '' });
   for (const k of ['SIC', 'FO']) for (const n of (r[k] || '').split(',').map(s => s.trim()).filter(Boolean)) add({ pk: '', rank: 'FO', ar: '', name: n, sen: null, base: '' });
   for (const part of (r.Cabin || '').split(',')) {
@@ -127,7 +127,8 @@ export function parseOffblockCsv(text, self = {}) {
     const base = {
       source: 'offblock', flightNumber: (r['Flight number'] || '').replace(/\s+/g, ''), dep: (r['Departure place'] || '').toUpperCase(),
       arr: (r['Arrival place'] || '').toUpperCase(), off, on, to: tk, ldg: ld, type, reg,
-      fn, picName: r.PIC === 'Ich' || (!r.PIC && fn === 'pic') ? 'SELF' : (r.PIC || ''),
+      // Steht ein anderer Kapitän als PIC, war das ein Ausbilder/Check-Kapitän; PIC-Zeit und Spalte 8 bleiben SELF.
+      fn, picName: fn === 'pic' || r.PIC === 'Ich' ? 'SELF' : (r.PIC || ''),
       crew: parseCrew(r, self), hotel: notes.hotel, remarks: notes.rest, extra, planned: false, crewCode: '',
     };
     const idTime = new Date(off).toISOString().slice(0, 16).replace(/[-:T]/g, '');

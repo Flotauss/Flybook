@@ -117,75 +117,126 @@ function viewOverview() {
   </div>`;
 }
 
-/* ---------- Dienstplan: oben Tageszeile, unten Tagesliste ---------- */
-function dayInfo(day, T) {
-  const flights = S.flights.filter(f => dayStart(f.off) === day).sort((a, b) => a.off - b.off);
-  const arriving = S.flights.filter(f => dayStart(f.on) === day && dayStart(f.off) !== day);
+/* ---------- Dienstplan im OFFBLOCK-Stil: Tageszeile oben (mitlaufend), Liste unten ---------- */
+const RI = {
+  plane: '<svg viewBox="0 0 24 24"><path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z"/></svg>',
+  bed: '<svg viewBox="0 0 24 24"><path d="M3 18V7M3 13h18v5M21 13a3 3 0 0 0-3-3h-7v3M7.5 11.5a1.5 1.5 0 1 0 0-.01"/></svg>',
+  home: '<svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-5h4v5"/></svg>',
+  palm: '<svg viewBox="0 0 24 24"><path d="M12 21c0-5 .5-9 2-12M14 9c-1-3-4-4-7-3M14 9c2-2 5-2 7 0M14 9c1-3 4-4 6-3M14 9c-2-1-5 0-6 3"/></svg>',
+  moon: '<svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>',
+};
+const KIND = { flight: '#1e88e5', hotel: '#a640e0', home: '#43b649', free: '#43b649', planned: '#8a94a6' };
+const dutyKind = c => ({ ORT: ['home', RI.home], OFF: ['free', RI.moon], U: ['free', RI.palm], V: ['free', RI.palm] }[c] || ['home', RI.home]);
+const WDS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+const pad2 = n => String(n).padStart(2, '0');
+
+function rosterDay(day) {
+  const base = S.settings.base || 'FRA';
+  const sorted = [...S.flights].sort((a, b) => a.off - b.off);
+  const flights = sorted.filter(f => f.off < day + DAY && f.on > day);
+  const starting = flights.filter(f => dayStart(f.off) === day);
   const duty = S.duties.find(x => dayStart(x.date) === day);
-  const tour = T.find(x => tourCovers(x, day));
-  let layover = null;
-  if (tour && !flights.length && !arriving.length) {
-    const last = [...tour.flights].filter(f => f.on < day + DAY).pop();
-    if (last && last.arr !== (S.settings.base || 'FRA')) layover = last;
-  }
-  return { flights, arriving, duty, tour, layover };
+  // Aufenthalt außerhalb der Homebase: letzter Flug vor Tagesende
+  const before = sorted.filter(f => f.on <= day + DAY).pop();
+  const next = before ? sorted.find(f => f.off >= before.on) : null;
+  const away = before && before.arr !== base && (!next || next.off > day) ? before : null;
+  return { flights, starting, duty, away, next };
 }
 
-function stripChip(info) {
-  const c = info.tour?.color || 'var(--acc)';
-  if (info.flights.length) return `<span class="chip" style="background:${c}">${esc(info.flights.map(f => f.arr).join(' '))}</span>`;
-  if (info.arriving.length) return `<span class="chip ghost" style="color:${c}">${esc(info.arriving[0].arr)}</span>`;
-  if (info.layover) return `<span class="chip ghost" style="color:${c}">${esc(info.layover.arr)}</span>`;
-  if (info.duty) return `<span class="chip code ${info.duty.code === 'OFF' ? 'off' : ''}">${esc(info.duty.code)}</span>`;
-  return '<span class="chip none"></span>';
+function stripCell(day, i) {
+  const r = rosterDay(day), wd = new Date(day).getUTCDay();
+  const segs = r.flights.map(f => {
+    const s = Math.max(f.off, day), e = Math.min(f.on, day + DAY);
+    return `<i class="fseg ${f.planned ? 'pl' : ''}" style="left:${((s - day) / DAY * 100).toFixed(1)}%;width:${Math.max(4, (e - s) / DAY * 100).toFixed(1)}%"></i>`;
+  }).join('');
+  const station = r.flights.length ? r.flights[r.flights.length - 1].arr : r.away?.arr;
+  const showTrack = r.flights.length || r.away;
+  const label = r.duty ? r.duty.code : (r.away?.hotel ? r.away.hotel.split(/[·,]/)[0].trim() : '');
+  const kind = r.flights.length ? 'flight' : r.away ? 'hotel' : r.duty ? dutyKind(r.duty.code)[0] : null;
+  return `<button class="sday ${wd === 0 || wd === 6 ? 'we' : ''} ${day === dayStart(Date.now()) ? 'today' : ''}" data-act="day" data-day="${day}">
+    <b>${i + 1}</b><span class="wd">${WDS[wd]}</span>
+    <span class="trk">${showTrack ? `<i class="trk-bg"></i>${segs}<em>${esc(station || '')}</em>` : ''}</span>
+    <span class="lab">${esc(label)}</span>
+    <i class="kline" style="background:${kind ? KIND[kind] : 'transparent'}"></i></button>`;
+}
+
+function rItem(icon, color, title, sub, right = '', act = '') {
+  return `<${act ? 'button' : 'div'} class="ri" style="--k:${color}" ${act}>
+    <span class="ico">${icon}</span><span class="mid"><b>${title}</b><span>${sub}</span></span>
+    ${right ? `<span class="rt">${right}</span>` : ''}${act ? '<span class="chev">›</span>' : ''}</${act ? 'button' : 'div'}>`;
+}
+
+function listDay(day) {
+  const r = rosterDay(day), items = [];
+  for (const f of r.starting) {
+    const plus = Math.round((dayStart(f.on) - dayStart(f.off)) / DAY);
+    const c = f.planned ? KIND.planned : KIND.flight;
+    items.push(rItem(RI.plane, c, `${esc(f.dep)} – ${esc(f.arr)}`, `${time(f.off)} – ${time(f.on)}${plus ? ' +' + plus : ''}${f.planned ? ' · Plan' : ''}`,
+      `<b>${esc(f.flightNumber.replace(/^([A-Z]{2})(\d)/, '$1 $2'))}</b>${landings(f) ? `<span>${landings(f)} Landung${landings(f) > 1 ? 'en' : ''}</span>` : `<span>${hhmm(block(f))}</span>`}`,
+      `data-act="flight" data-id="${esc(f.id)}"`));
+    const nxt = S.flights.filter(x => x.off >= f.on).sort((a, b) => a.off - b.off)[0];
+    if (f.arr !== (S.settings.base || 'FRA') && (f.hotel || nxt)) {
+      const days = nxt ? Math.round((dayStart(nxt.off) - dayStart(f.on)) / DAY) : 0;
+      items.push(rItem(RI.bed, KIND.hotel, esc(f.hotel ? f.hotel.split('·')[0].trim() : 'Layover ' + f.arr),
+        `${esc(f.arr)} · ${time(f.on)} – ${nxt ? time(nxt.off) + (days ? ' +' + days : '') : '…'}${f.hotel && f.hotel.includes('·') ? ' · ' + esc(f.hotel.split('·').slice(1).join('·').trim()) : ''}`));
+    }
+  }
+  if (!r.starting.length && r.away) items.push(rItem(RI.bed, KIND.hotel, `Layover ${esc(r.away.arr)}`, esc(r.away.hotel || '')));
+  if (r.duty) { const [k, ic] = dutyKind(r.duty.code); items.push(rItem(ic, KIND[k], esc(r.duty.code), esc(DUTY[r.duty.code] || ''))); }
+  const d = new Date(day);
+  return `<div class="rday ${day === dayStart(Date.now()) ? 'today' : ''}" id="d${day}" data-day="${day}">
+    <div class="rh">${WDS[d.getUTCDay()]}. ${pad2(d.getUTCDate())}.${pad2(d.getUTCMonth() + 1)}.${day === dayStart(Date.now()) ? ' · Heute' : ''}</div>
+    ${items.join('') || '<div class="ri empty">–</div>'}</div>`;
 }
 
 function viewCalendar() {
-  const T = tours();
   const m = S.month, first = new Date(m);
-  const days = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
-  const today = dayStart(Date.now());
-  const WDS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+  const n = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
   let strip = '', list = '';
-  for (let i = 0; i < days; i++) {
-    const day = m + i * DAY, wd = new Date(day).getUTCDay();
-    const info = dayInfo(day, T);
-    const t = info.tour;
-    const c = t?.color || 'var(--acc)';
-    const bar = t ? `<i class="tbar ${day === dayStart(t.start) ? 's' : ''} ${day === dayStart(t.end) ? 'e' : ''}" style="background:${t.color}"></i>` : '<i class="tbar none"></i>';
-    strip += `<button class="sday ${day === today ? 'today' : ''} ${day === S.sel ? 'sel' : ''} ${wd === 0 || wd === 6 ? 'we' : ''}" data-act="day" data-day="${day}">
-      <span class="wd">${WDS[wd]}</span><span class="n">${i + 1}</span>${stripChip(info)}${bar}</button>`;
-
-    let items = '';
-    for (const f of info.flights) {
-      items += `<button class="ritem flt" data-act="flight" data-id="${esc(f.id)}" style="--c:${c}">
-        <div class="row-between"><span class="mono small muted">${esc(f.flightNumber)}${f.crewCode ? ' · ' + esc(f.crewCode) : ''}</span>${f.planned ? '<span class="badge">Plan</span>' : '<span class="badge blue">geflogen</span>'}</div>
-        <div class="leg2"><b>${esc(f.dep)}</b><span class="num">${time(f.off)}</span><span class="line"></span><span class="num">${time(f.on)}${dayStart(f.on) !== day ? '<sup>+1</sup>' : ''}</span><b>${esc(f.arr)}</b></div>
-        <div class="row-between small muted"><span>${esc([f.type, f.reg].filter(Boolean).join(' · '))}</span><span class="num">Block ${hhmm(block(f))}${f.night ? ' · Nacht ' + hhmm(f.night) : ''}</span></div>
-      </button>`;
-    }
-    if (info.layover) items += `<div class="ritem lay" style="--c:${c}"><b>Layover ${esc(info.layover.arr)}</b>${info.layover.hotel ? `<div class="small muted">${esc(info.layover.hotel)}</div>` : ''}</div>`;
-    else if (!info.flights.length && info.arriving.length) {
-      const f = info.arriving[0];
-      items += `<div class="ritem lay" style="--c:${c}"><b>Ankunft ${esc(f.arr)} ${time(f.on)}</b>${f.hotel ? `<div class="small muted">${esc(f.hotel)}</div>` : ''}</div>`;
-    }
-    if (info.duty) items += `<div class="ritem duty ${info.duty.code === 'OFF' ? 'off' : ''}"><b>${esc(info.duty.code)}</b> ${esc(DUTY[info.duty.code] || '')}</div>`;
-    if (!items) items = '<div class="ritem empty-day">–</div>';
-    list += `<div class="rday ${day === today ? 'today' : ''} ${day === S.sel ? 'sel' : ''}" id="d${day}">
-      <div class="rdate"><span>${WDS[wd]}</span><b>${i + 1}</b></div><div class="ritems">${items}</div></div>`;
-  }
-  const mt = totals(S.flights.filter(f => f.off >= m && f.off < addMonths(m, 1)));
-  return `<div class="stack-v">
-    <section class="card roster-top">
-      <div class="cal-head"><button class="icon-btn" data-act="month" data-v="-1" aria-label="Vormonat">${ICON.left}</button>
-        <div style="text-align:center"><h3>${monthYear(m)}</h3><div class="small muted num">${mt.flights} Flüge · Block ${hhmm(mt.block)}</div></div>
-        <button class="icon-btn" data-act="month" data-v="1" aria-label="Nächster Monat">${ICON.right}</button></div>
+  for (let i = 0; i < n; i++) { const day = m + i * DAY; strip += stripCell(day, i); list += listDay(day); }
+  const now = new Date();
+  return `<div class="roster">
+    <div class="rhead" id="rhead">
+      <div class="rmonth"><button class="icon-btn sm" data-act="month" data-v="-1" aria-label="Vormonat">${ICON.left}</button>
+        <h3>${monthYear(m)}</h3><button class="icon-btn sm" data-act="month" data-v="1" aria-label="Nächster Monat">${ICON.right}</button>
+        <span class="utc num" id="utc">${pad2(now.getUTCHours())}:${pad2(now.getUTCMinutes())} UTC</span></div>
       <div class="strip" id="strip">${strip}</div>
-    </section>
-    <section class="roster-list">${list}</section>
+    </div>
+    <div class="rlist">${list}</div>
     ${S.flights.length || S.duties.length ? '' : '<div class="empty">Noch kein Dienstplan. Importiere dein Cube-PDF über das Zahnrad.</div>'}
   </div>`;
 }
+
+/* Tageszeile folgt der Liste beim Scrollen */
+let syncLock = 0, scrollRaf = 0;
+function markStripDay(day, smooth) {
+  const st = $('#strip'); if (!st) return;
+  $$('.sday.sel', st).forEach(x => x.classList.remove('sel'));
+  const cell = $(`.sday[data-day="${day}"]`, st); if (!cell) return;
+  cell.classList.add('sel');
+  st.scrollTo({ left: cell.offsetLeft - 8, behavior: smooth ? 'smooth' : 'auto' });
+}
+function headerBottom() { const h = $('#rhead'); return h ? h.getBoundingClientRect().bottom : 0; }
+function onRosterScroll() {
+  if (current() !== 'kalender' || Date.now() < syncLock) return;
+  cancelAnimationFrame(scrollRaf);
+  scrollRaf = requestAnimationFrame(() => {
+    const y = headerBottom() + 4;
+    const days = $$('.rday');
+    let hit = days[0];
+    for (const d of days) { if (d.getBoundingClientRect().top <= y) hit = d; else break; }
+    if (hit && Number(hit.dataset.day) !== S.sel) { S.sel = Number(hit.dataset.day); markStripDay(S.sel, true); }
+  });
+}
+addEventListener('scroll', onRosterScroll, { passive: true });
+function jumpToDay(day, smooth = true) {
+  const row = $('#d' + day); if (!row) return;
+  syncLock = Date.now() + 700;
+  const y = row.getBoundingClientRect().top + scrollY - headerBottom() + 1;
+  scrollTo({ top: Math.max(0, y), behavior: smooth ? 'smooth' : 'auto' });
+  S.sel = day; markStripDay(day, smooth);
+}
+setInterval(() => { const u = $('#utc'); if (u) { const d = new Date(); u.textContent = `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())} UTC`; } }, 20000);
 
 /* ---------- Flüge ---------- */
 function filteredFlights() {
@@ -531,7 +582,7 @@ async function showSettings() {
       <div class="fs-f">Deine Daten liegen nur auf diesem Gerät${persisted ? ' (dauerhaft gespeichert)' : ''}. Exportiere regelmäßig eine Sicherung, z. B. in iCloud Drive.</div></div>
     <div><div class="fs-h">Daten</div><div class="stack-v">
       <button class="btn danger" data-act="wipe">Alle Flüge und Diensttage löschen</button></div></div>
-    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.4 (Web-App).</p>
+    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.5 (Web-App).</p>
   </div>`, p => {
     p.addEventListener('input', e => {
       const t = e.target;
@@ -668,6 +719,7 @@ function render() {
     + `<button class="icon-btn primary" data-act="new" aria-label="Flug erfassen">${ICON.plus}</button>`
     + `<button class="icon-btn" data-act="settings" aria-label="Einstellungen">${ICON.gear}</button>`;
   $('#view').innerHTML = VIEWS[v][1]();
+  document.documentElement.style.setProperty('--toph', $('#top').offsetHeight + 'px');
   document.title = `Flybook · ${VIEWS[v][0]}`;
   $$('.roster-in').forEach(i => i.addEventListener('change', importRoster));
   if (v === 'fluege') $('#fsearch').addEventListener('input', e => { S.fsearch = e.target.value; $('#flist').innerHTML = S.fmode === 'list' ? flightList() : easaTable(); });
@@ -675,10 +727,7 @@ function render() {
     $('#csearch').addEventListener('input', e => { S.csearch = e.target.value; $('#clist').innerHTML = crewList(); });
     $('#cockpit').addEventListener('change', e => { S.cockpit = e.target.checked; $('#clist').innerHTML = crewList(); });
   }
-  if (v === 'kalender') {
-    const sel = $('.sday.sel') || $('.sday.today');
-    if (sel) { const st = $('#strip'); st.scrollLeft = sel.offsetLeft - st.clientWidth / 2 + sel.clientWidth / 2; }
-  }
+  if (v === 'kalender') requestAnimationFrame(() => jumpToDay(S.sel >= S.month && S.sel < addMonths(S.month, 1) ? S.sel : S.month, false));
 }
 
 function swipe(el, fn) {
@@ -700,16 +749,9 @@ document.addEventListener('click', async e => {
     case 'range': S.range = el.dataset.v; render(); break;
     case 'fmode': S.fmode = el.dataset.v; render(); break;
     case 'cmode': S.cmode = el.dataset.v; render(); break;
-    case 'month': { S.month = addMonths(S.month, Number(el.dataset.v)); const td = dayStart(Date.now()); S.sel = td >= S.month && td < addMonths(S.month, 1) ? td : S.month; render(); scrollTo(0, 0); break; }
-    case 'today': S.month = monthStart(Date.now()); S.sel = dayStart(Date.now()); render(); $('#d' + S.sel)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); break;
-    case 'day': {
-      S.sel = Number(el.dataset.day);
-      $$('.sday.sel, .rday.sel').forEach(x => x.classList.remove('sel'));
-      el.classList.add('sel');
-      const row = $('#d' + S.sel); row?.classList.add('sel');
-      row?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      break;
-    }
+    case 'month': { S.month = addMonths(S.month, Number(el.dataset.v)); const td = dayStart(Date.now()); S.sel = td >= S.month && td < addMonths(S.month, 1) ? td : S.month; render(); break; }
+    case 'today': S.month = monthStart(Date.now()); S.sel = dayStart(Date.now()); render(); break;
+    case 'day': jumpToDay(Number(el.dataset.day)); break;
     case 'flight': showFlight(el.dataset.id); break;
     case 'person': showPerson(el.dataset.pk); break;
     case 'new': editFlight(null); break;

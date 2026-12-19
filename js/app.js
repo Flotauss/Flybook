@@ -1,6 +1,6 @@
 import * as db from './store.js';
 import { airport } from './airports.js';
-import { computeNight } from './night.js';
+import { computeNight, isNight } from './night.js';
 import {
   DAY, esc, hhmm, total, parseHHMM, time, dateDE, shortDate, easaDate, isoDay, dayStart, monthStart, addMonths,
   monthYear, weekdayDate, MON, fromParts, FUNCTIONS, DUTY, RANKS, rankOrder, rankColor, isCockpit, block, landings,
@@ -15,6 +15,7 @@ const ICON = {
   gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
   print: '<svg viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>',
   left: '<svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>',
+  sync: '<svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 1-15.4 6.4L3 16M3 12a9 9 0 0 1 15.4-6.4L21 8M21 3v5h-5M3 21v-5h5"/></svg>',
   right: '<svg viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>',
 };
 
@@ -207,7 +208,7 @@ function listDay(day) {
     }
   }
   if (!r.starting.length && r.away) items.push(rItem(RI.bed, KIND.hotel, `Layover ${esc(r.away.arr)}`, esc(r.away.hotel || '')));
-  if (r.duty) { const [k, ic] = dutyKind(r.duty.code); items.push(rItem(ic, KIND[k], esc(r.duty.code), esc(DUTY[r.duty.code] || ''))); }
+  if (r.duty) { const [k, ic] = dutyKind(r.duty.code); items.push(rItem(ic, KIND[k], esc(r.duty.code), esc(DUTY[r.duty.code] || r.duty.desc || ''))); }
   const d = new Date(day);
   return `<div class="rday ${day === dayStart(Date.now()) ? 'today' : ''}" id="d${day}" data-day="${day}">
     <div class="rh">${WDS[d.getUTCDay()]}. ${pad2(d.getUTCDate())}.${pad2(d.getUTCMonth() + 1)}.${day === dayStart(Date.now()) ? ' · Heute' : ''}</div>
@@ -225,7 +226,7 @@ function viewCalendar() {
     <div class="rhead" id="rhead">
       <div class="rmonth"><button class="icon-btn sm" data-act="month" data-v="-1" aria-label="Vormonat">${ICON.left}</button>
         <h3><button class="mpick" data-act="pickmonth">${monthYear(m)} ▾</button></h3><button class="icon-btn sm" data-act="month" data-v="1" aria-label="Nächster Monat">${ICON.right}</button>
-        <span class="utc num" id="utc">${pad2(now.getUTCHours())}:${pad2(now.getUTCMinutes())} UTC</span></div>
+        <span class="utc num" id="utc">${pad2(now.getUTCHours())}:${pad2(now.getUTCMinutes())} UTC</span><button class="icon-btn sm sync" data-act="sync" aria-label="Dienstplan aus Cube aktualisieren">${ICON.sync}</button></div>
       <div class="strip" id="strip">${strip}</div>
     </div>
     <div class="rlist">${list}</div>
@@ -635,6 +636,8 @@ const OPEN_COUNTS = [['flights', 'Flüge'], ['toD', 'Starts Tag'], ['toN', 'Star
 async function showSettings() {
   const s = S.settings, o = opening();
   const persisted = await navigator.storage?.persisted?.().catch(() => false);
+  const { hasSecret } = await import('./secret.js');
+  const icalSaved = await hasSecret('ical').catch(() => false);
   const row = (label, input) => `<div class="field"><label>${label}</label>${input}</div>`;
   openSheet(`<div class="sheet-bar"><span style="width:70px"></span><h2>Einstellungen</h2><button class="link-btn" data-act="close">Fertig</button></div>
   <div class="form">
@@ -647,6 +650,13 @@ async function showSettings() {
     <div><div class="fs-h">Dienstplan</div>
       <label class="btn primary">Cube-Dienstplan (PDF) importieren<input type="file" id="roster" accept="application/pdf,.pdf" hidden></label>
       <div class="fs-f">In Cube den Monat als PDF exportieren und hier auswählen. Flüge kommen als „Plan“ herein; bestätige sie nach dem Flug. Bereits bestätigte Flüge werden nicht überschrieben.</div></div>
+    <div><div class="fs-h">Automatisches Update (Cube-Kalender)</div><div class="fs">
+      ${row('Kalenderlink', `<input type="password" id="icalLink" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${icalSaved ? '•••• gespeichert (verschlüsselt)' : 'https://cube.aero/account/ical/….ics'}">`)}
+      ${row('Weiterleitung', `<input data-s="proxy" value="${esc(s.proxy || '')}" placeholder="https://….workers.dev" autocapitalize="off" spellcheck="false" inputmode="url">`)}
+    </div>
+      <div class="stack-v" style="margin-top:10px"><button class="btn primary" data-act="sync">Jetzt aktualisieren</button>
+      ${icalSaved ? '<button class="btn" data-act="icaldel">Kalenderlink vom Gerät löschen</button>' : ''}</div>
+      <div class="fs-f">Den Link findest du in Cube unter Calendar → „My Calendar“ → „Copy link to clipboard“. Er wird nur auf diesem Gerät gespeichert, mit AES-256 verschlüsselt und nicht in Sicherungsdateien übernommen. Kein Passwort nötig. Die Weiterleitung ist dein eigener kostenloser Cloudflare Worker (Anleitung im Projekt).${s.lastSync ? ` Zuletzt aktualisiert: ${dateDE(s.lastSync)} ${time(s.lastSync)} UTC.` : ''}</div></div>
     <div><div class="fs-h">Altdaten aus OFFBLOCK</div>
       <label class="btn">OFFBLOCK-Export (CSV) importieren<input type="file" id="obcsv" accept=".csv,text/csv,text/plain" hidden></label>
       <div class="fs-f">In OFFBLOCK die Dienste als CSV exportieren. Übernommen werden Zeiten, Landungen, Pilot Flying, Nacht, IFR, Crew, Hotels, Notizen und Simulator-Sitzungen. Ein erneuter Import erzeugt keine Doppelungen.</div></div>
@@ -663,7 +673,7 @@ async function showSettings() {
       <div class="fs-f">Deine Daten liegen nur auf diesem Gerät${persisted ? ' (dauerhaft gespeichert)' : ''}. Exportiere regelmäßig eine Sicherung, z. B. in iCloud Drive.</div></div>
     <div><div class="fs-h">Daten</div><div class="stack-v">
       <button class="btn danger" data-act="wipe">Alle Flüge und Diensttage löschen</button></div></div>
-    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.6.4 (Web-App).</p>
+    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.7.0 (Web-App).</p>
   </div>`, p => {
     p.addEventListener('input', e => {
       const t = e.target;
@@ -678,6 +688,14 @@ async function showSettings() {
     $('#restore', p).addEventListener('change', restore);
     $('#roster', p).addEventListener('change', importRoster);
     $('#obcsv', p).addEventListener('change', importOffblock);
+    $('#icalLink', p).addEventListener('change', async e => {
+      const v = e.target.value.trim(); if (!v) return;
+      const key = icalKey(v);
+      if (!key) { toast('Das sieht nicht wie ein Cube-Kalenderlink aus'); return; }
+      const { saveSecret } = await import('./secret.js');
+      await saveSecret('ical', key); e.target.value = ''; e.target.placeholder = '•••• gespeichert (verschlüsselt)';
+      toast('Kalenderlink verschlüsselt gespeichert');
+    });
   });
   sheetClose = render;
 }
@@ -752,23 +770,7 @@ async function importRoster(e) {
     }
     const { importCubePdf } = await import('./cube-import.js');
     const r = await importCubePdf(await file.arrayBuffer(), pdfjs);
-    const existing = new Map(S.flights.map(f => [f.id, f]));
-    let added = 0, updated = 0, kept = 0;
-    const out = [];
-    for (const f of r.flights) {
-      const old = existing.get(f.id);
-      if (old && !old.planned) { kept++; continue; }
-      const n = computeNight(f.dep, f.arr, f.off, f.on);
-      if (n) { f.night = n.night; f.nightManual = false; } else { f.nightManual = true; }
-      f.ifr = block(f);
-      if (old) { // eigene Angaben behalten
-        Object.assign(f, { pf: old.pf, toD: old.toD, toN: old.toN, ldD: old.ldD, ldN: old.ldN, remarks: old.remarks || f.remarks });
-        updated++;
-      } else added++;
-      out.push(f);
-    }
-    await db.putMany('flights', out);
-    await db.putMany('duties', r.duties || []);
+    const { added, updated, kept } = await mergeRoster(r);
     if (!S.settings.pk && r.pk) { S.settings.pk = r.pk; saveSettings(); }
     if (r.year && r.month) { S.month = Date.UTC(r.year, r.month - 1, 1); }
     await load(); closeSheet(); location.hash = 'kalender'; render();
@@ -781,6 +783,87 @@ async function importRoster(e) {
   e.target.value = '';
 }
 
+
+/** Dienstplan-Ergebnis (PDF oder iCal) ins Flugbuch übernehmen. prune: Zeitraum, in dem nicht mehr geplante Einträge entfernt werden. */
+async function mergeRoster(r, prune = null) {
+  const existing = new Map(S.flights.map(f => [f.id, f]));
+  let added = 0, updated = 0, kept = 0, removed = 0;
+  const out = [];
+  for (const f of r.flights) {
+    if (f.deadhead) continue;
+    const old = existing.get(f.id);
+    if (old && !old.planned) {
+      kept++;
+      // bereits geflogen: nur die Landung aus Cube ergänzen, wenn noch keine eingetragen ist
+      if (f.cubeLanding && old.source === 'roster' && !(old.ldD || old.ldN)) { landingFrom(old); old.pf = true; out.push(old); }
+      continue;
+    }
+    const n = computeNight(f.dep, f.arr, f.off, f.on);
+    if (n) { f.night = n.night; f.nightManual = false; } else { f.nightManual = true; }
+    f.ifr = block(f);
+    if (old) { // eigene Angaben behalten
+      Object.assign(f, { pf: old.pf || f.pf, toD: old.toD, toN: old.toN, ldD: old.ldD, ldN: old.ldN, remarks: old.remarks || f.remarks });
+      if (!old.crew?.length && !f.crew.length) f.crew = old.crew || [];
+      if (old.crewCode && !f.crewCode) f.crewCode = old.crewCode;
+      if (old.crew?.some(m => m.ar) && f.crew.length) { // Assigned Rank (z. B. SF) aus dem PDF behalten
+        const ar = new Map(old.crew.map(m => [m.pk, m]));
+        f.crew = f.crew.map(m => ({ ...m, ar: m.ar || ar.get(m.pk)?.ar || '', sen: m.sen ?? ar.get(m.pk)?.sen ?? null }));
+      }
+      updated++;
+    } else added++;
+    // Cube markiert die eigene Landung mit [Landing]: nach dem Flug als Landung zählen, wenn noch nichts eingetragen ist
+    if (f.cubeLanding && !f.planned && !(f.ldD || f.ldN)) landingFrom(f);
+    out.push(f);
+  }
+  if (prune) {
+    const ids = new Set(r.flights.map(f => f.id)), dids = new Set((r.duties || []).map(d => d.id));
+    const goneF = S.flights.filter(f => f.source === 'roster' && f.planned && f.off >= prune.from && f.off <= prune.to && !ids.has(f.id));
+    const goneD = S.duties.filter(d => d.source === 'roster' && d.date >= dayStart(prune.from) && d.date <= prune.to && !dids.has(d.id));
+    for (const f of goneF) await db.remove('flights', f.id);
+    for (const d of goneD) await db.remove('duties', d.id);
+    removed = goneF.length + goneD.length;
+  }
+  await db.putMany('flights', out);
+  await db.putMany('duties', r.duties || []);
+  return { added, updated, kept, removed };
+}
+
+function landingFrom(f) {
+  const a = airport(f.arr);
+  if (a && isNight(f.on, a.lat, a.lon)) f.ldN = 1; else f.ldD = 1;
+}
+
+function icalKey(v) {
+  const m = v.match(/\/ical\/([A-Za-z0-9_-]{20,128})\.ics/) || v.match(/^([A-Za-z0-9_-]{20,128})$/);
+  return m ? m[1] : null;
+}
+
+let syncing = false;
+async function syncCube(btn) {
+  if (syncing) return;
+  const { loadSecret } = await import('./secret.js');
+  const key = await loadSecret('ical').catch(() => '');
+  const proxy = (S.settings.proxy || '').trim().replace(/\/+$/, '');
+  if (!key || !/^(https:\/\/|http:\/\/localhost[:/])/.test(proxy)) {
+    toast(!key ? 'Bitte zuerst den Cube-Kalenderlink hinterlegen' : 'Bitte zuerst die Weiterleitungs-Adresse eintragen');
+    showSettings(); return;
+  }
+  syncing = true; btn?.classList.add('spin'); toast('Dienstplan wird abgerufen …');
+  try {
+    const res = await fetch(proxy + '/', { headers: { 'X-Cube-Key': key }, cache: 'no-store' });
+    if (!res.ok) throw new Error(res.status === 502 ? 'Cube hat den Link abgelehnt (gelöscht oder neu erzeugt?)' : `Weiterleitung antwortet mit ${res.status}`);
+    const { importCubeIcal } = await import('./ical-import.js');
+    const r = importCubeIcal(await res.text(), { pk: S.settings.pk });
+    const c = await mergeRoster(r, { from: r.from, to: r.to });
+    if (!S.settings.pk && r.pk) S.settings.pk = r.pk;
+    S.settings.lastSync = Date.now(); saveSettings();
+    await load(); render();
+    toast(`Aktualisiert: ${c.added} neu, ${c.updated} geändert${c.removed ? `, ${c.removed} entfallen` : ''}${c.kept ? `, ${c.kept} bestätigte behalten` : ''}`);
+    if (r.warnings.length) console.warn('Cube-Kalender', r.warnings);
+  } catch (err) {
+    toast('Update fehlgeschlagen: ' + (err?.message === 'Failed to fetch' ? 'Weiterleitung nicht erreichbar' : err?.message || err));
+  } finally { syncing = false; btn?.classList.remove('spin'); }
+}
 
 /* ---------- Druck (EASA-Layout) ---------- */
 function printLogbook() {
@@ -894,6 +977,8 @@ document.addEventListener('click', async e => {
     case 'edit': editFlight(el.dataset.id); break;
     case 'close': closeSheet(); break;
     case 'settings': showSettings(); break;
+    case 'sync': syncCube(el); break;
+    case 'icaldel': (async () => { const { deleteSecret } = await import('./secret.js'); await deleteSecret('ical'); toast('Kalenderlink gelöscht'); showSettings(); })(); break;
     case 'print': printLogbook(); break;
     case 'backup': backup(); break;
     case 'confirm': {

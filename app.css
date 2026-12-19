@@ -216,8 +216,8 @@ details summary{cursor:pointer;font-weight:600;padding:8px 0;font-size:14px}
 main:has(.roster){padding-left:0;padding-right:0}
 .rhead{position:sticky;top:var(--toph,64px);z-index:4;background:var(--bg);border-bottom:1px solid var(--line)}
 .rmonth{display:flex;align-items:center;gap:6px;padding:4px 14px 8px}
-.rmonth h3{margin:0;font-size:22px;font-weight:600;color:var(--acc);flex:1;text-align:left}
-.rmonth .utc{font-size:18px;color:var(--acc)}
+.rmonth h3{margin:0;font-size:19px;font-weight:600;color:var(--acc);flex:1 1 auto;min-width:0;text-align:left}
+.rmonth .utc{font-size:15px;color:var(--acc);white-space:nowrap}
 .icon-btn.sm{width:32px;height:32px;background:var(--card)}
 .icon-btn.sm svg{width:18px;height:18px}
 .strip{display:flex;overflow-x:auto;scrollbar-width:none;background:var(--card);border-top:1px solid var(--line)}
@@ -274,4 +274,7 @@ div.ri{cursor:default}
 .mcell.has{color:inherit}
 .mcell.has b{font-weight:700}
 .mcell.on{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc) inset}
-.mpick{white-space:nowrap}
+.mpick{white-space:nowrap;padding:6px 4px}
+.rmonth .sync{margin-left:6px}
+.sync.spin svg{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}

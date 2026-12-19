@@ -148,12 +148,13 @@ function rosterDay(day) {
 }
 
 /** Layover-Abschnitte: Ankunft außerhalb der Homebase bis zum nächsten Abflug. */
+const TURN = 6 * 3600000; // kürzere Bodenzeit ohne Hotel = Turnaround, kein Layover
 function layovers() {
   const base = S.settings.base || 'FRA';
   const fl = [...S.flights].sort((a, b) => a.off - b.off), out = [];
   for (let i = 0; i < fl.length - 1; i++) {
     const a = fl[i], b = fl[i + 1];
-    if (a.arr !== base && b.off > a.on && b.off - a.on < 8 * DAY) out.push({ from: a.on, to: b.off, stn: a.arr, hotel: a.hotel });
+    if (a.arr !== base && b.off > a.on && b.off - a.on < 8 * DAY && (a.hotel || b.off - a.on >= TURN)) out.push({ from: a.on, to: b.off, stn: a.arr, hotel: a.hotel });
   }
   return out;
 }
@@ -199,7 +200,7 @@ function listDay(day) {
       `<b>${esc(f.flightNumber.replace(/^([A-Z]{2})(\d)/, '$1 $2'))}</b>${landings(f) ? `<span>${landings(f)} Landung${landings(f) > 1 ? 'en' : ''}</span>` : `<span>${hhmm(block(f))}</span>`}`,
       `data-act="flight" data-id="${esc(f.id)}"`));
     const nxt = S.flights.filter(x => x.off >= f.on).sort((a, b) => a.off - b.off)[0];
-    if (f.arr !== (S.settings.base || 'FRA') && (f.hotel || nxt)) {
+    if (f.arr !== (S.settings.base || 'FRA') && (f.hotel || (nxt && nxt.off - f.on >= TURN))) {
       const days = nxt ? Math.round((dayStart(nxt.off) - dayStart(f.on)) / DAY) : 0;
       items.push(rItem(RI.bed, KIND.hotel, esc(f.hotel ? f.hotel.split('·')[0].trim() : 'Layover ' + f.arr),
         `${esc(f.arr)} · ${time(f.on)} – ${nxt ? time(nxt.off) + (days ? ' +' + days : '') : '…'}${f.hotel && f.hotel.includes('·') ? ' · ' + esc(f.hotel.split('·').slice(1).join('·').trim()) : ''}`));
@@ -223,7 +224,7 @@ function viewCalendar() {
   return `<div class="roster">
     <div class="rhead" id="rhead">
       <div class="rmonth"><button class="icon-btn sm" data-act="month" data-v="-1" aria-label="Vormonat">${ICON.left}</button>
-        <h3>${monthYear(m)}</h3><button class="icon-btn sm" data-act="month" data-v="1" aria-label="Nächster Monat">${ICON.right}</button>
+        <h3><button class="mpick" data-act="pickmonth">${monthYear(m)} ▾</button></h3><button class="icon-btn sm" data-act="month" data-v="1" aria-label="Nächster Monat">${ICON.right}</button>
         <span class="utc num" id="utc">${pad2(now.getUTCHours())}:${pad2(now.getUTCMinutes())} UTC</span></div>
       <div class="strip" id="strip">${strip}</div>
     </div>
@@ -460,6 +461,25 @@ function showPerson(pk) {
     <section class="card" style="padding:4px 14px">${fs.map(flightRow).join('')}</section></div>`);
 }
 
+/* ---------- Monats-/Jahresauswahl ---------- */
+function showMonthPicker(year) {
+  const all = [...S.flights, ...S.sims];
+  const nowY = new Date().getUTCFullYear();
+  const minY = all.length ? Math.min(...all.map(f => new Date(f.off).getUTCFullYear())) : nowY;
+  const maxY = Math.max(nowY + 1, ...all.map(f => new Date(f.off).getUTCFullYear()));
+  const years = []; for (let y = maxY; y >= minY; y--) years.push(y);
+  const per = {};
+  for (const f of S.flights) { const d = new Date(f.off); if (d.getUTCFullYear() === year) { const k = d.getUTCMonth(); per[k] = per[k] || { n: 0, b: 0 }; per[k].n++; per[k].b += block(f); } }
+  const curM = S.month;
+  openSheet(`<div class="sheet-bar"><span style="width:70px"></span><h2>Monat wählen</h2><button class="link-btn" data-act="close">Schließen</button></div>
+    <div class="ychips">${years.map(y => `<button class="ychip ${y === year ? 'on' : ''}" data-act="pickyear" data-y="${y}">${y}</button>`).join('')}</div>
+    <div class="mgrid">${MON.map((mn, i) => {
+      const ms = Date.UTC(year, i, 1), x = per[i];
+      return `<button class="mcell ${ms === curM ? 'on' : ''} ${x ? 'has' : ''}" data-act="gomonth" data-m="${ms}"><b>${mn}</b><span>${x ? `${x.n} Flüge · ${hhmm(x.b)}` : '–'}</span></button>`;
+    }).join('')}</div>`);
+  requestAnimationFrame(() => $('.ychip.on', panel)?.scrollIntoView({ inline: 'center', block: 'nearest' }));
+}
+
 /* ---------- Editor ---------- */
 function newDraft() {
   const now = Date.now(), off = now - (now % 60000);
@@ -643,7 +663,7 @@ async function showSettings() {
       <div class="fs-f">Deine Daten liegen nur auf diesem Gerät${persisted ? ' (dauerhaft gespeichert)' : ''}. Exportiere regelmäßig eine Sicherung, z. B. in iCloud Drive.</div></div>
     <div><div class="fs-h">Daten</div><div class="stack-v">
       <button class="btn danger" data-act="wipe">Alle Flüge und Diensttage löschen</button></div></div>
-    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.6.3 (Web-App).</p>
+    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.6.4 (Web-App).</p>
   </div>`, p => {
     p.addEventListener('input', e => {
       const t = e.target;
@@ -857,6 +877,15 @@ document.addEventListener('click', async e => {
     case 'fmode': S.fmode = el.dataset.v; render(); break;
     case 'cmode': S.cmode = el.dataset.v; render(); break;
     case 'month': { S.month = addMonths(S.month, Number(el.dataset.v)); const td = dayStart(Date.now()); S.sel = td >= S.month && td < addMonths(S.month, 1) ? td : S.month; render(); break; }
+    case 'pickmonth': showMonthPicker(new Date(S.month).getUTCFullYear()); break;
+    case 'pickyear': showMonthPicker(Number(el.dataset.y)); break;
+    case 'gomonth': {
+      S.month = Number(el.dataset.m);
+      const td = dayStart(Date.now());
+      S.sel = td >= S.month && td < addMonths(S.month, 1) ? td : S.month;
+      closeSheet(); location.hash === '#kalender' ? render() : (location.hash = 'kalender');
+      break;
+    }
     case 'today': S.month = monthStart(Date.now()); S.sel = dayStart(Date.now()); render(); break;
     case 'day': jumpToDay(Number(el.dataset.day)); break;
     case 'flight': showFlight(el.dataset.id); break;

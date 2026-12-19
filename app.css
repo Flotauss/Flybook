@@ -259,3 +259,19 @@ div.ri{cursor:default}
 @media (prefers-color-scheme:dark){.sday .lseg{background:#2a3058}.sday .trk em{color:#fff;text-shadow:0 0 3px #000}}
 :root[data-theme=dark] .sday .lseg{background:#2a3058}
 .flight .t .ldg{display:block;color:var(--ok);font-weight:600}
+
+/* Monats-/Jahresauswahl */
+.mpick{font:inherit;color:inherit;background:none;border:0;padding:6px 8px;border-radius:10px;cursor:pointer}
+.mpick:active{background:var(--line)}
+.ychips{display:flex;gap:8px;overflow-x:auto;padding:12px 2px 14px;scrollbar-width:none}
+.ychips::-webkit-scrollbar{display:none}
+.ychip{flex:0 0 auto;min-width:64px;min-height:44px;border-radius:22px;border:1px solid var(--line);background:var(--card);font:inherit;font-weight:600;color:inherit;cursor:pointer}
+.ychip.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.mgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding-bottom:16px}
+.mcell{display:flex;flex-direction:column;align-items:center;gap:4px;min-height:64px;padding:10px 4px;border-radius:14px;border:1px solid var(--line);background:var(--card);font:inherit;color:var(--mute);cursor:pointer}
+.mcell b{font-size:16px;font-weight:500}
+.mcell span{font-size:11px}
+.mcell.has{color:inherit}
+.mcell.has b{font-weight:700}
+.mcell.on{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc) inset}
+.mpick{white-space:nowrap}

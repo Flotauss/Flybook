@@ -147,19 +147,39 @@ function rosterDay(day) {
   return { flights, starting, duty, away, next };
 }
 
-function stripCell(day, i) {
+/** Layover-Abschnitte: Ankunft außerhalb der Homebase bis zum nächsten Abflug. */
+function layovers() {
+  const base = S.settings.base || 'FRA';
+  const fl = [...S.flights].sort((a, b) => a.off - b.off), out = [];
+  for (let i = 0; i < fl.length - 1; i++) {
+    const a = fl[i], b = fl[i + 1];
+    if (a.arr !== base && b.off > a.on && b.off - a.on < 8 * DAY) out.push({ from: a.on, to: b.off, stn: a.arr, hotel: a.hotel });
+  }
+  return out;
+}
+
+function stripCell(day, i, lays) {
   const r = rosterDay(day), wd = new Date(day).getUTCDay();
-  const segs = r.flights.map(f => {
-    const s = Math.max(f.off, day), e = Math.min(f.on, day + DAY);
-    return `<i class="fseg ${f.planned ? 'pl' : ''}" style="left:${((s - day) / DAY * 100).toFixed(1)}%;width:${Math.max(4, (e - s) / DAY * 100).toFixed(1)}%"></i>`;
-  }).join('');
-  const station = r.flights.length ? r.flights[r.flights.length - 1].arr : r.away?.arr;
-  const showTrack = r.flights.length || r.away;
+  const pct = (t) => ((t - day) / DAY * 100).toFixed(2);
+  let trk = '';
+  // Layover: weißer Abschnitt, Code einmal mittig über dem ganzen Aufenthalt
+  for (const l of lays) {
+    if (l.to <= day || l.from >= day + DAY) continue;
+    const s0 = Math.max(l.from, day), e0 = Math.min(l.to, day + DAY);
+    trk += `<i class="lseg ${l.from >= day ? 's' : ''} ${l.to <= day + DAY ? 'e' : ''}" style="left:${pct(s0)}%;width:${((e0 - s0) / DAY * 100).toFixed(2)}%"></i>`;
+    const mid = (l.from + l.to) / 2;
+    if (mid >= day && mid < day + DAY) trk += `<em style="left:${pct(mid)}%">${esc(l.stn)}</em>`;
+  }
+  // Flüge: blaue Balken nach Uhrzeit
+  for (const f of r.flights) {
+    const s0 = Math.max(f.off, day), e0 = Math.min(f.on, day + DAY);
+    trk += `<i class="fseg ${f.planned ? 'pl' : ''} ${f.off >= day ? 's' : ''} ${f.on <= day + DAY ? 'e' : ''}" style="left:${pct(s0)}%;width:${Math.max(3, (e0 - s0) / DAY * 100).toFixed(2)}%"></i>`;
+  }
   const label = r.duty ? r.duty.code : (r.away?.hotel ? r.away.hotel.split(/[·,]/)[0].trim() : '');
   const kind = r.flights.length ? 'flight' : r.away ? 'hotel' : r.duty ? dutyKind(r.duty.code)[0] : null;
   return `<button class="sday ${wd === 0 || wd === 6 ? 'we' : ''} ${day === dayStart(Date.now()) ? 'today' : ''}" data-act="day" data-day="${day}">
     <b>${i + 1}</b><span class="wd">${WDS[wd]}</span>
-    <span class="trk">${showTrack ? `<i class="trk-bg"></i>${segs}<em>${esc(station || '')}</em>` : ''}</span>
+    <span class="trk">${trk}</span>
     <span class="lab">${esc(label)}</span>
     <i class="kline" style="background:${kind ? KIND[kind] : 'transparent'}"></i></button>`;
 }
@@ -197,7 +217,8 @@ function viewCalendar() {
   const m = S.month, first = new Date(m);
   const n = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
   let strip = '', list = '';
-  for (let i = 0; i < n; i++) { const day = m + i * DAY; strip += stripCell(day, i); list += listDay(day); }
+  const lays = layovers();
+  for (let i = 0; i < n; i++) { const day = m + i * DAY; strip += stripCell(day, i, lays); list += listDay(day); }
   const now = new Date();
   return `<div class="roster">
     <div class="rhead" id="rhead">
@@ -622,7 +643,7 @@ async function showSettings() {
       <div class="fs-f">Deine Daten liegen nur auf diesem Gerät${persisted ? ' (dauerhaft gespeichert)' : ''}. Exportiere regelmäßig eine Sicherung, z. B. in iCloud Drive.</div></div>
     <div><div class="fs-h">Daten</div><div class="stack-v">
       <button class="btn danger" data-act="wipe">Alle Flüge und Diensttage löschen</button></div></div>
-    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.6 (Web-App).</p>
+    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.6.1 (Web-App).</p>
   </div>`, p => {
     p.addEventListener('input', e => {
       const t = e.target;

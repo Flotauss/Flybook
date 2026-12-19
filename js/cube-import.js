@@ -156,6 +156,7 @@ function parseRoster(rows, { year, month, hotels, crews, now, warnings }) {
     // Ankunft vom Vortag: „- 00:32 BKK L“
     if (open && routing[0] === '-' && TIME.test(routing[1] || '') && IATA.test(routing[2] || '')) {
       open.on = at(day, routing[1]); open.arr = routing[2];
+      if (open.on <= open.offMs) open.on = next(open.offMs, routing[1]); // Monatswechsel: Folgezeile steht am Tabellenanfang
       if (routing[3]) open.arrFlag = routing[3];
       open = null;
     }
@@ -179,6 +180,7 @@ function parseRoster(rows, { year, month, hotels, crews, now, warnings }) {
       if (TIME.test(onT || '') && IATA.test(arr || '')) {
         f.arr = arr; f.on = at(Math.floor(offMs / DAY) * DAY, onT);
         if (f.on <= offMs) f.on += DAY;
+        if (routing[5]) f.arrFlag = routing[5];
       } else open = f;
       flights.push(f); prev = f;
     } else if (duty) {
@@ -205,7 +207,7 @@ function parseRoster(rows, { year, month, hotels, crews, now, warnings }) {
       picName: isPic ? 'SELF' : (crew.find(m => m.rank === 'CP')?.name || ''), fn: isPic ? 'pic' : 'copilot',
       ifr: block, night: 0, nightManual: false, pf: false, toD: 0, toN: 0, ldD: 0, ldN: 0,
       crewCode: f.crewCode || '', hotel: hotels[f.hotelRef] || '', remarks, crew,
-      checkIn: f.ciMs, pickUp: f.puMs,
+      checkIn: f.ciMs, pickUp: f.puMs, cubeLanding: f.arrFlag === 'L', pf: f.arrFlag === 'L',
       planned: f.on > now,
     };
   });

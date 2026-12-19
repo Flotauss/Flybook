@@ -144,7 +144,7 @@ function rosterDay(day) {
   // Aufenthalt außerhalb der Homebase: letzter Flug vor Tagesende
   const before = sorted.filter(f => f.on <= day + DAY).pop();
   const next = before ? sorted.find(f => f.off >= before.on) : null;
-  const away = before && before.arr !== base && (!next || next.off > day) ? before : null;
+  const away = before && before.arr !== base && (!next || next.off > day) && (next ? next.off - before.on : day - before.on) < 8 * DAY ? before : null;
   return { flights, starting, duty, away, next };
 }
 
@@ -179,8 +179,9 @@ function stripCell(day, i, lays) {
   }
   const label = r.duty ? r.duty.code : (r.away?.hotel ? r.away.hotel.split(/[·,]/)[0].trim() : '');
   const kind = r.flights.length ? 'flight' : r.away ? 'hotel' : r.duty ? dutyKind(r.duty.code)[0] : null;
-  return `<button class="sday ${wd === 0 || wd === 6 ? 'we' : ''} ${day === dayStart(Date.now()) ? 'today' : ''}" data-act="day" data-day="${day}">
-    <b>${i + 1}</b><span class="wd">${WDS[wd]}</span>
+  const dn = new Date(day).getUTCDate();
+  return `<button class="sday ${wd === 0 || wd === 6 ? 'we' : ''} ${day === dayStart(Date.now()) ? 'today' : ''} ${dn === 1 ? 'm1' : ''}" data-act="day" data-day="${day}">
+    <b>${dn}</b><span class="wd">${dn === 1 ? MON[new Date(day).getUTCMonth()] : WDS[wd]}</span>
     <span class="trk">${trk}</span>
     <span class="lab">${esc(label)}</span>
     <i class="kline" style="background:${kind ? KIND[kind] : 'transparent'}"></i></button>`;
@@ -215,23 +216,59 @@ function listDay(day) {
     ${items.join('') || '<div class="ri empty">–</div>'}</div>`;
 }
 
-function viewCalendar() {
-  const m = S.month, first = new Date(m);
+let calLays = [];
+function monthChunk(m) {
+  const first = new Date(m);
   const n = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  let strip = '', list = `<div class="rmhead" data-m="${m}">${monthYear(m)}</div>`;
+  for (let i = 0; i < n; i++) { const day = m + i * DAY; strip += stripCell(day, i, calLays); list += listDay(day); }
+  return { strip, list };
+}
+
+function viewCalendar() {
+  calLays = layovers();
+  S.calFrom = addMonths(S.month, -1); S.calTo = addMonths(S.month, 1);
   let strip = '', list = '';
-  const lays = layovers();
-  for (let i = 0; i < n; i++) { const day = m + i * DAY; strip += stripCell(day, i, lays); list += listDay(day); }
+  for (let m = S.calFrom; m <= S.calTo; m = addMonths(m, 1)) { const c = monthChunk(m); strip += c.strip; list += c.list; }
   const now = new Date();
   return `<div class="roster">
     <div class="rhead" id="rhead">
       <div class="rmonth"><button class="icon-btn sm" data-act="month" data-v="-1" aria-label="Vormonat">${ICON.left}</button>
-        <h3><button class="mpick" data-act="pickmonth">${monthYear(m)} ▾</button></h3><button class="icon-btn sm" data-act="month" data-v="1" aria-label="Nächster Monat">${ICON.right}</button>
+        <h3><button class="mpick" data-act="pickmonth">${monthYear(S.month)} ▾</button></h3><button class="icon-btn sm" data-act="month" data-v="1" aria-label="Nächster Monat">${ICON.right}</button>
         <span class="utc num" id="utc">${pad2(now.getUTCHours())}:${pad2(now.getUTCMinutes())} UTC</span><button class="icon-btn sm sync" data-act="sync" aria-label="Dienstplan aus Cube aktualisieren">${ICON.sync}</button></div>
       <div class="strip" id="strip">${strip}</div>
     </div>
-    <div class="rlist">${list}</div>
+    <div class="rlist" id="rlist">${list}</div>
     ${S.flights.length || S.duties.length ? '' : '<div class="empty">Noch kein Dienstplan. Importiere dein Cube-PDF über das Zahnrad.</div>'}
   </div>`;
+}
+
+/* Endlos-Liste: Monate beim Scrollen vorne oder hinten anhängen */
+let extending = false;
+function extendCal(dir) {
+  const rl = $('#rlist'), st = $('#strip');
+  if (!rl || !st || extending) return;
+  extending = true;
+  if (dir > 0) {
+    const m = addMonths(S.calTo, 1), c = monthChunk(m);
+    rl.insertAdjacentHTML('beforeend', c.list); st.insertAdjacentHTML('beforeend', c.strip);
+    S.calTo = m;
+  } else {
+    const m = addMonths(S.calFrom, -1), c = monthChunk(m);
+    const h0 = rl.offsetHeight, w0 = st.scrollWidth, sl = st.scrollLeft;
+    rl.insertAdjacentHTML('afterbegin', c.list); st.insertAdjacentHTML('afterbegin', c.strip);
+    scrollBy(0, rl.offsetHeight - h0);
+    st.scrollLeft = sl + (st.scrollWidth - w0);
+    S.calFrom = m;
+    markStripDay(S.sel, false);
+  }
+  extending = false;
+}
+function onStripScroll(e) {
+  const st = e.currentTarget;
+  if (Date.now() < syncLock) return;
+  if (st.scrollLeft < 300) extendCal(-1);
+  else if (st.scrollWidth - st.scrollLeft - st.clientWidth < 300) extendCal(1);
 }
 
 /* Tageszeile folgt der Liste beim Scrollen */
@@ -252,11 +289,18 @@ function onRosterScroll() {
     const days = $$('.rday');
     let hit = days[0];
     for (const d of days) { if (d.getBoundingClientRect().top <= y) hit = d; else break; }
-    if (hit && Number(hit.dataset.day) !== S.sel) { S.sel = Number(hit.dataset.day); markStripDay(S.sel, true); }
+    if (hit && Number(hit.dataset.day) !== S.sel) {
+      S.sel = Number(hit.dataset.day); markStripDay(S.sel, true);
+      const m = monthStart(S.sel);
+      if (m !== S.month) { S.month = m; const b = $('.mpick'); if (b) b.textContent = `${monthYear(m)} ▾`; }
+    }
+    if (document.documentElement.scrollHeight - (scrollY + innerHeight) < 1500) extendCal(1);
+    else if (scrollY < 700) extendCal(-1);
   });
 }
 addEventListener('scroll', onRosterScroll, { passive: true });
 function jumpToDay(day, smooth = true) {
+  if (S.calFrom != null && $('#rlist')) { if (monthStart(day) <= S.calFrom) extendCal(-1); else if (monthStart(day) >= S.calTo) extendCal(1); }
   const row = $('#d' + day); if (!row) return;
   syncLock = Date.now() + 700;
   const y = row.getBoundingClientRect().top + scrollY - headerBottom() + 1;
@@ -673,7 +717,7 @@ async function showSettings() {
       <div class="fs-f">Deine Daten liegen nur auf diesem Gerät${persisted ? ' (dauerhaft gespeichert)' : ''}. Exportiere regelmäßig eine Sicherung, z. B. in iCloud Drive.</div></div>
     <div><div class="fs-h">Daten</div><div class="stack-v">
       <button class="btn danger" data-act="wipe">Alle Flüge und Diensttage löschen</button></div></div>
-    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.7.0 (Web-App).</p>
+    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.7.1 (Web-App).</p>
   </div>`, p => {
     p.addEventListener('input', e => {
       const t = e.target;
@@ -937,7 +981,10 @@ function render() {
     $('#csearch').addEventListener('input', e => { S.csearch = e.target.value; $('#clist').innerHTML = crewList(); });
     $('#cockpit').addEventListener('change', e => { S.cockpit = e.target.checked; $('#clist').innerHTML = crewList(); });
   }
-  if (v === 'kalender') requestAnimationFrame(() => jumpToDay(S.sel >= S.month && S.sel < addMonths(S.month, 1) ? S.sel : S.month, false));
+  if (v === 'kalender') {
+    $('#strip').addEventListener('scroll', onStripScroll, { passive: true });
+    requestAnimationFrame(() => jumpToDay(S.sel >= S.month && S.sel < addMonths(S.month, 1) ? S.sel : S.month, false));
+  }
 }
 
 function swipe(el, fn) {
@@ -959,7 +1006,13 @@ document.addEventListener('click', async e => {
     case 'range': S.range = el.dataset.v; render(); break;
     case 'fmode': S.fmode = el.dataset.v; render(); break;
     case 'cmode': S.cmode = el.dataset.v; render(); break;
-    case 'month': { S.month = addMonths(S.month, Number(el.dataset.v)); const td = dayStart(Date.now()); S.sel = td >= S.month && td < addMonths(S.month, 1) ? td : S.month; render(); break; }
+    case 'month': {
+      const m = addMonths(S.month, Number(el.dataset.v));
+      if (m < S.calFrom) extendCal(-1); else if (m > S.calTo) extendCal(1);
+      const td = dayStart(Date.now()), day = td >= m && td < addMonths(m, 1) ? td : m;
+      S.month = m; const b = $('.mpick'); if (b) b.textContent = `${monthYear(m)} ▾`;
+      jumpToDay(day); break;
+    }
     case 'pickmonth': showMonthPicker(new Date(S.month).getUTCFullYear()); break;
     case 'pickyear': showMonthPicker(Number(el.dataset.y)); break;
     case 'gomonth': {

@@ -278,3 +278,6 @@ div.ri{cursor:default}
 .rmonth .sync{margin-left:6px}
 .sync.spin svg{animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
+.rmhead{padding:18px 16px 8px;font-size:20px;font-weight:700;color:var(--acc);background:var(--bg)}
+.sday.m1{border-left:2px solid var(--acc)}
+.sday.m1 .wd{color:var(--acc);font-weight:700}

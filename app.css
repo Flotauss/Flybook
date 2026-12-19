@@ -257,3 +257,4 @@ div.ri{cursor:default}
 .ri.empty{color:var(--mute);border-left-color:transparent;padding-left:68px}
 @media (prefers-color-scheme:dark){.sday .trk-bg{background:#2a3058}.sday .trk em{color:#fff;text-shadow:0 0 3px #000}}
 :root[data-theme=dark] .sday .trk-bg{background:#2a3058}
+.flight .t .ldg{display:block;color:var(--ok);font-weight:600}

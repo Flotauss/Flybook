@@ -143,13 +143,14 @@ function parseRoster(rows, { year, month, hotels, crews, now, warnings }) {
     const dayNum = dayStr.find(s => /^\d{1,2}$/.test(s));
     const routing = c.Routing || [];
 
-    if (!dayNum) {
+    const second = !dayNum && lastDay != null && /^DH\//.test((c.Duty || []).join(' ')); // zweiter Dienst am selben Tag (ohne Datum)
+    if (!dayNum && !second) {
       // Bemerkungszeile zum vorherigen Eintrag (z. B. „ACM ST Liebenau“)
       const text = r.line.map(t => t.str).join(' ');
       if (prev && !c.Date) prev.remarkLines.push(text);
       continue;
     }
-    const day = Date.UTC(year, month - 1, Number(dayNum));
+    const day = second ? lastDay : Date.UTC(year, month - 1, Number(dayNum));
     lastDay = day;
     const duty = (c.Duty || []).join(' ');
 
@@ -161,7 +162,9 @@ function parseRoster(rows, { year, month, hotels, crews, now, warnings }) {
       open = null;
     }
 
-    if (FLIGHT.test(duty) && c.Reg) {
+    const dhm = duty.match(/^DH\/(\S+)$/); // Deadhead, z. B. „DH/DE2320“
+    const fno = dhm ? dhm[1] : duty;
+    if (FLIGHT.test(fno) && (c.Reg || dhm)) {
       const [dep, off, dash, onT, arr] = routing;
       if (!IATA.test(dep || '') || !TIME.test(off || '')) { warnings.push(`Tag ${dayNum}: Abflug für ${duty} nicht lesbar`); continue; }
       const ci = (c['C/I'] || [])[0];
@@ -173,7 +176,7 @@ function parseRoster(rows, { year, month, hotels, crews, now, warnings }) {
       const puMs = pu && TIME.test(pu) ? first : null;
       const ciMs = ci && TIME.test(ci) ? (puMs ? next(puMs, ci) : first) : null;
       const f = {
-        duty, day, dep, offMs, typeRaw: (c.Type || [])[0], reg: (c.Reg || [])[0], pos: (c.Pos || [])[0],
+        duty: fno, dh: !!dhm, day, dep, offMs, typeRaw: (c.Type || [])[0], reg: (c.Reg || [])[0], pos: (c.Pos || [])[0],
         crewCode: (c.Crew || [])[0], hotelRef: (c.Hotel || [])[0], bt: (c.BT || [])[0], remarkLines: [],
         puMs, ciMs, on: null, arr: null,
       };
@@ -208,6 +211,7 @@ function parseRoster(rows, { year, month, hotels, crews, now, warnings }) {
       ifr: block, night: 0, nightManual: false, pf: false, toD: 0, toN: 0, ldD: 0, ldN: 0,
       crewCode: f.crewCode || '', hotel: hotels[f.hotelRef] || '', remarks, crew,
       checkIn: f.ciMs, pickUp: f.puMs, cubeLanding: f.arrFlag === 'L', pf: f.arrFlag === 'L',
+      ...(f.dh ? { dh: true, ifr: 0, pf: false, cubeLanding: false, fn: 'dh', picName: '' } : {}),
       planned: f.on > now,
     };
   });

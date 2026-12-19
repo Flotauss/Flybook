@@ -281,3 +281,4 @@ div.ri{cursor:default}
 .rmhead{padding:18px 16px 8px;font-size:20px;font-weight:700;color:var(--acc);background:var(--bg)}
 .sday.m1{border-left:2px solid var(--acc)}
 .sday.m1 .wd{color:var(--acc);font-weight:700}
+.sday .fseg.dh{background:repeating-linear-gradient(135deg,#9aa3b5 0 3px,#c9cfdb 3px 6px)}

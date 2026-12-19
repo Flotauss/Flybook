@@ -20,7 +20,7 @@ const ICON = {
 };
 
 const S = {
-  flights: [], sims: [], duties: [], settings: db.loadSettings(),
+  flights: [], sims: [], dh: [], duties: [], settings: db.loadSettings(),
   range: 'all', month: monthStart(Date.now()), sel: dayStart(Date.now()),
   fmode: 'list', fsearch: '', cmode: 'tours', csearch: '', cockpit: false,
 };
@@ -29,7 +29,8 @@ const S = {
 async function load() {
   const [all, duties] = await Promise.all([db.getAll('flights'), db.getAll('duties')]);
   all.sort((a, b) => b.off - a.off);
-  S.flights = all.filter(f => f.kind !== 'sim');
+  S.flights = all.filter(f => f.kind !== 'sim' && !f.dh);
+  S.dh = all.filter(f => f.dh); // Deadhead: nur im Dienstplan, keine Flugzeit
   S.sims = all.filter(f => f.kind === 'sim');
   S.duties = duties;
 }
@@ -37,7 +38,8 @@ const opening = () => S.settings.opening || emptyTotals();
 const saveSettings = () => db.saveSettings(S.settings);
 const flown = () => S.flights.filter(f => !f.planned);
 const tours = () => buildTours(S.flights, S.settings.base || 'FRA');
-const byId = id => S.flights.find(f => f.id === id) || S.sims.find(f => f.id === id);
+const byId = id => S.flights.find(f => f.id === id) || S.sims.find(f => f.id === id) || S.dh.find(f => f.id === id);
+const rosterFlights = () => [...S.flights, ...S.dh];
 
 /* ---------- Bausteine ---------- */
 function flightRow(f) {
@@ -130,21 +132,21 @@ const RI = {
   palm: '<svg viewBox="0 0 24 24"><path d="M12 21c0-5 .5-9 2-12M14 9c-1-3-4-4-7-3M14 9c2-2 5-2 7 0M14 9c1-3 4-4 6-3M14 9c-2-1-5 0-6 3"/></svg>',
   moon: '<svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>',
 };
-const KIND = { flight: '#1e88e5', hotel: '#a640e0', home: '#43b649', free: '#43b649', planned: '#8a94a6' };
+const KIND = { flight: '#1e88e5', hotel: '#a640e0', home: '#43b649', free: '#43b649', planned: '#8a94a6', dh: '#9aa3b5' };
 const dutyKind = c => ({ ORT: ['home', RI.home], OFF: ['free', RI.moon], U: ['free', RI.palm], V: ['free', RI.palm] }[c] || ['home', RI.home]);
 const WDS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
 const pad2 = n => String(n).padStart(2, '0');
 
 function rosterDay(day) {
   const base = S.settings.base || 'FRA';
-  const sorted = [...S.flights].sort((a, b) => a.off - b.off);
+  const sorted = rosterFlights().sort((a, b) => a.off - b.off);
   const flights = sorted.filter(f => f.off < day + DAY && f.on > day);
   const starting = flights.filter(f => dayStart(f.off) === day);
   const duty = S.duties.find(x => dayStart(x.date) === day);
   // Aufenthalt außerhalb der Homebase: letzter Flug vor Tagesende
   const before = sorted.filter(f => f.on <= day + DAY).pop();
   const next = before ? sorted.find(f => f.off >= before.on) : null;
-  const away = before && before.arr !== base && (!next || next.off > day) && (next ? next.off - before.on : day - before.on) < 8 * DAY ? before : null;
+  const away = before && before.arr !== base && (!next || (next.off > day && next.dep === before.arr)) && (next ? next.off - before.on : day - before.on) < 8 * DAY ? before : null;
   return { flights, starting, duty, away, next };
 }
 
@@ -152,10 +154,10 @@ function rosterDay(day) {
 const TURN = 6 * 3600000; // kürzere Bodenzeit ohne Hotel = Turnaround, kein Layover
 function layovers() {
   const base = S.settings.base || 'FRA';
-  const fl = [...S.flights].sort((a, b) => a.off - b.off), out = [];
+  const fl = rosterFlights().sort((a, b) => a.off - b.off), out = [];
   for (let i = 0; i < fl.length - 1; i++) {
     const a = fl[i], b = fl[i + 1];
-    if (a.arr !== base && b.off > a.on && b.off - a.on < 8 * DAY && (a.hotel || b.off - a.on >= TURN)) out.push({ from: a.on, to: b.off, stn: a.arr, hotel: a.hotel });
+    if (a.arr !== base && b.dep === a.arr && b.off > a.on && b.off - a.on < 8 * DAY && (a.hotel || b.off - a.on >= TURN)) out.push({ from: a.on, to: b.off, stn: a.arr, hotel: a.hotel });
   }
   return out;
 }
@@ -175,10 +177,10 @@ function stripCell(day, i, lays) {
   // Flüge: blaue Balken nach Uhrzeit
   for (const f of r.flights) {
     const s0 = Math.max(f.off, day), e0 = Math.min(f.on, day + DAY);
-    trk += `<i class="fseg ${f.planned ? 'pl' : ''} ${f.off >= day ? 's' : ''} ${f.on <= day + DAY ? 'e' : ''}" style="left:${pct(s0)}%;width:${Math.max(3, (e0 - s0) / DAY * 100).toFixed(2)}%"></i>`;
+    trk += `<i class="fseg ${f.dh ? 'dh' : f.planned ? 'pl' : ''} ${f.off >= day ? 's' : ''} ${f.on <= day + DAY ? 'e' : ''}" style="left:${pct(s0)}%;width:${Math.max(3, (e0 - s0) / DAY * 100).toFixed(2)}%"></i>`;
   }
   const label = r.duty ? r.duty.code : (r.away?.hotel ? r.away.hotel.split(/[·,]/)[0].trim() : '');
-  const kind = r.flights.length ? 'flight' : r.away ? 'hotel' : r.duty ? dutyKind(r.duty.code)[0] : null;
+  const kind = r.flights.length ? (r.flights.every(f => f.dh) ? 'dh' : 'flight') : r.away ? 'hotel' : r.duty ? dutyKind(r.duty.code)[0] : null;
   const dn = new Date(day).getUTCDate();
   return `<button class="sday ${wd === 0 || wd === 6 ? 'we' : ''} ${day === dayStart(Date.now()) ? 'today' : ''} ${dn === 1 ? 'm1' : ''}" data-act="day" data-day="${day}">
     <b>${dn}</b><span class="wd">${dn === 1 ? MON[new Date(day).getUTCMonth()] : WDS[wd]}</span>
@@ -197,12 +199,12 @@ function listDay(day) {
   const r = rosterDay(day), items = [];
   for (const f of r.starting) {
     const plus = Math.round((dayStart(f.on) - dayStart(f.off)) / DAY);
-    const c = f.planned ? KIND.planned : KIND.flight;
-    items.push(rItem(RI.plane, c, `${esc(f.dep)} – ${esc(f.arr)}`, `${time(f.off)} – ${time(f.on)}${plus ? ' +' + plus : ''}${f.planned ? ' · Plan' : ''}`,
-      `<b>${esc(f.flightNumber.replace(/^([A-Z]{2})(\d)/, '$1 $2'))}</b>${landings(f) ? `<span>${landings(f)} Landung${landings(f) > 1 ? 'en' : ''}</span>` : `<span>${hhmm(block(f))}</span>`}`,
+    const c = f.dh ? KIND.dh : f.planned ? KIND.planned : KIND.flight;
+    items.push(rItem(RI.plane, c, `${esc(f.dep)} – ${esc(f.arr)}`, `${time(f.off)} – ${time(f.on)}${plus ? ' +' + plus : ''}${f.dh ? ' · Deadhead' : f.planned ? ' · Plan' : ''}`,
+      `<b>${esc(f.flightNumber.replace(/^([A-Z]{2})(\d)/, '$1 $2'))}</b>${f.dh ? '<span>DH</span>' : landings(f) ? `<span>${landings(f)} Landung${landings(f) > 1 ? 'en' : ''}</span>` : `<span>${hhmm(block(f))}</span>`}`,
       `data-act="flight" data-id="${esc(f.id)}"`));
-    const nxt = S.flights.filter(x => x.off >= f.on).sort((a, b) => a.off - b.off)[0];
-    if (f.arr !== (S.settings.base || 'FRA') && (f.hotel || (nxt && nxt.off - f.on >= TURN))) {
+    const nxt = rosterFlights().filter(x => x.off >= f.on).sort((a, b) => a.off - b.off)[0];
+    if (f.arr !== (S.settings.base || 'FRA') && (!nxt || nxt.dep === f.arr) && (f.hotel || (nxt && nxt.off - f.on >= TURN))) {
       const days = nxt ? Math.round((dayStart(nxt.off) - dayStart(f.on)) / DAY) : 0;
       items.push(rItem(RI.bed, KIND.hotel, esc(f.hotel ? f.hotel.split('·')[0].trim() : 'Layover ' + f.arr),
         `${esc(f.arr)} · ${time(f.on)} – ${nxt ? time(nxt.off) + (days ? ' +' + days : '') : '…'}${f.hotel && f.hotel.includes('·') ? ' · ' + esc(f.hotel.split('·').slice(1).join('·').trim()) : ''}`));
@@ -717,7 +719,7 @@ async function showSettings() {
       <div class="fs-f">Deine Daten liegen nur auf diesem Gerät${persisted ? ' (dauerhaft gespeichert)' : ''}. Exportiere regelmäßig eine Sicherung, z. B. in iCloud Drive.</div></div>
     <div><div class="fs-h">Daten</div><div class="stack-v">
       <button class="btn danger" data-act="wipe">Alle Flüge und Diensttage löschen</button></div></div>
-    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.7.2 (Web-App).</p>
+    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.7.3 (Web-App).</p>
   </div>`, p => {
     p.addEventListener('input', e => {
       const t = e.target;
@@ -745,7 +747,7 @@ async function showSettings() {
 }
 
 function backup() {
-  const data = { app: 'flybook', version: 1, exported: new Date().toISOString(), settings: S.settings, flights: S.flights, duties: S.duties };
+  const data = { app: 'flybook', version: 1, exported: new Date().toISOString(), settings: S.settings, flights: [...S.flights, ...S.dh], duties: S.duties };
   const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -830,11 +832,12 @@ async function importRoster(e) {
 
 /** Dienstplan-Ergebnis (PDF oder iCal) ins Flugbuch übernehmen. prune: Zeitraum, in dem nicht mehr geplante Einträge entfernt werden. */
 async function mergeRoster(r, prune = null) {
-  const existing = new Map(S.flights.map(f => [f.id, f]));
+  const existing = new Map(rosterFlights().map(f => [f.id, f]));
   let added = 0, updated = 0, kept = 0, removed = 0;
   const out = [];
   for (const f of r.flights) {
-    if (f.deadhead) continue;
+    if (f.deadhead) f.dh = true;
+    if (f.dh) { Object.assign(f, { night: 0, nightManual: true, ifr: 0, pf: false, cubeLanding: false, ldD: 0, ldN: 0 }); existing.has(f.id) ? updated++ : added++; out.push(f); continue; }
     const old = existing.get(f.id);
     if (old && !old.planned) {
       kept++;
@@ -861,7 +864,7 @@ async function mergeRoster(r, prune = null) {
   }
   if (prune) {
     const ids = new Set(r.flights.map(f => f.id)), dids = new Set((r.duties || []).map(d => d.id));
-    const goneF = S.flights.filter(f => f.source === 'roster' && f.planned && f.off >= prune.from && f.off <= prune.to && !ids.has(f.id));
+    const goneF = rosterFlights().filter(f => f.source === 'roster' && f.planned && f.off >= prune.from && f.off <= prune.to && !ids.has(f.id));
     const goneD = S.duties.filter(d => d.source === 'roster' && d.date >= dayStart(prune.from) && d.date <= prune.to && !dids.has(d.id));
     for (const f of goneF) await db.remove('flights', f.id);
     for (const d of goneD) await db.remove('duties', d.id);

@@ -53,9 +53,9 @@ export function importCubeIcal(text, opt = {}) {
     const sum = (e.SUMMARY || '').trim();
     if (sum === 'P/U') { pendingPU = e.start; continue; }
     if (sum === 'C/I') { pendingCI = e.start; continue; }
-    const fm = sum.match(/^([A-Z0-9]{2}\d{1,4}[A-Z]?)\s+([A-Z]{3})-([A-Z]{3})$/);
+    const fm = sum.match(/^(DH\/)?([A-Z0-9]{2}\d{1,4}[A-Z]?)\s+([A-Z]{3})-([A-Z]{3})$/);
     if (fm) {
-      const [, fn, dep, arr] = fm;
+      const [, dhp, fn, dep, arr] = fm;
       const lines = (e.DESCRIPTION || '').split('\n').map(s => s.trim());
       const acft = lines.map(l => l.match(/^([A-Z]{5})\s+\(([A-Z0-9]{3})\)$/)).find(Boolean);
       const crew = [];
@@ -72,7 +72,7 @@ export function importCubeIcal(text, opt = {}) {
       const isPic = me ? me.rank === 'CP' : false;
       if (me) me.self = true;
       const cockpit = crew.filter(m => ['CP', 'FO', 'SO'].includes(m.rank)).length;
-      const deadhead = !me && crew.length > 0;
+      const deadhead = !!dhp || (!me && crew.length > 0);
       const blk = Math.round((e.end - e.start) / 60000);
       flights.push({
         id: `cube-${fn}-${iso(e.start)}-${dep}`, source: 'roster', flightNumber: fn, dep, arr,
@@ -85,7 +85,6 @@ export function importCubeIcal(text, opt = {}) {
         hotelDetails: hotelLines.length ? hotelLines.join(', ') : '',
         planned: e.end > now,
       });
-      if (deadhead) warnings.push(`${fn} ${dep}-${arr}: du stehst nicht in der Crew (Deadhead?)`);
       pendingPU = pendingCI = null;
       continue;
     }

@@ -415,18 +415,23 @@ function crewMatches(m) {
 }
 function people() {
   const map = new Map();
-  for (const f of S.flights) for (const m of f.crew || []) {
+  const add = (f, key) => { for (const m of f.crew || []) {
     if (m.self || (S.settings.pk && m.pk === S.settings.pk)) continue;
     const k = memberId(m);
-    if (!map.has(k)) map.set(k, { m, flights: [] });
-    map.get(k).flights.push(f);
-  }
+    if (!map.has(k)) map.set(k, { m, flights: [], sims: [] });
+    const p = map.get(k); p[key].push(f);
+    if (p.m.rank === 'PI' && m.rank !== 'PI') p.m = m; // bekannten Rang bevorzugen
+  } };
+  for (const f of S.flights) add(f, 'flights');
+  for (const f of S.sims) add(f, 'sims');
   return [...map.values()].filter(p => crewMatches(p.m))
-    .sort((a, b) => b.flights.length - a.flights.length || a.m.name.localeCompare(b.m.name));
+    .sort((a, b) => (b.flights.length + b.sims.length) - (a.flights.length + a.sims.length) || a.m.name.localeCompare(b.m.name));
 }
+const togetherText = p => [p.flights.length ? `${p.flights.length}× Flug` : '', p.sims.length ? `${p.sims.length}× Simulator` : ''].filter(Boolean).join(' · ');
 function crewList() {
   if (S.cmode === 'tours') {
-    const html = tours().reverse().map(t => {
+    const sims = S.sims.map(x => ({ title: `Simulator ${x.session || ''}`.trim(), start: x.off, end: x.on, color: '#6b7a99', crew: x.crew || [] }));
+    const html = [...tours(), ...sims].sort((a, b) => b.start - a.start).map(t => {
       const crew = t.crew.filter(crewMatches);
       if (!crew.length) return '';
       return `<div class="group-h"><span><i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${t.color};margin-right:6px"></i>${esc(t.title)}</span><span>${shortDate(t.start)}–${shortDate(t.end)}</span></div>
@@ -436,7 +441,7 @@ function crewList() {
   }
   const ps = people();
   if (!ps.length) return '<div class="empty">Keine Crew gefunden.</div>';
-  return `<div class="group-h"><span>${ps.length} Kolleginnen und Kollegen</span></div><section class="card" style="padding:4px 14px">${ps.map(p => personRow(p.m, `${rankLabel(p.m)} · ${p.flights.length}× zusammen · zuletzt ${dateDE(Math.max(...p.flights.map(f => f.off)))}`)).join('')}</section>`;
+  return `<div class="group-h"><span>${ps.length} Kolleginnen und Kollegen</span></div><section class="card" style="padding:4px 14px">${ps.map(p => personRow(p.m, `${rankLabel(p.m)} · ${togetherText(p)} zusammen · zuletzt ${dateDE(Math.max(...[...p.flights, ...p.sims].map(f => f.off)))}`)).join('')}</section>`;
 }
 function viewCrew() {
   return `<div class="stack-v">
@@ -515,13 +520,17 @@ function showFlight(id) {
 }
 
 function showPerson(pk) {
-  const fs = S.flights.filter(f => (f.crew || []).some(m => memberId(m) === pk)).sort((a, b) => b.off - a.off);
-  const m = fs[0]?.crew.find(x => memberId(x) === pk); if (!m) return;
+  const has = f => (f.crew || []).some(m => memberId(m) === pk);
+  const fs = S.flights.filter(has).sort((a, b) => b.off - a.off), ss = S.sims.filter(has).sort((a, b) => b.off - a.off);
+  const ms = [...fs, ...ss].flatMap(f => f.crew.filter(x => memberId(x) === pk));
+  const m = ms.find(x => x.rank !== 'PI') || ms[0]; if (!m) return;
   openSheet(`<div class="sheet-bar"><button class="link-btn" data-act="close">Schließen</button><h2>${esc(displayName(m.name))}</h2><span style="width:70px"></span></div>
     <div class="stack-v"><section class="card">${personRow(m)}<div class="facts" style="margin-top:12px">
       <div><span>PK-Nummer</span><b>${esc(m.pk || '–')}</b></div><div><span>Seniority</span><b>${esc(m.sen ?? '–')}</b></div><div><span>Homebase</span><b>${esc(m.base || '–')}</b></div>
-      <div><span>Gemeinsame Flüge</span><b>${fs.length}</b></div><div><span>Gemeinsame Zeit</span><b>${hhmm(fs.reduce((s, f) => s + block(f), 0))}</b></div></div></section>
-    <section class="card" style="padding:4px 14px">${fs.map(flightRow).join('')}</section></div>`);
+      <div><span>Gemeinsame Flüge</span><b>${fs.length}</b></div><div><span>Gemeinsame Zeit</span><b>${hhmm(fs.reduce((s, f) => s + block(f), 0))}</b></div>
+      ${ss.length ? `<div><span>Gemeinsame Simulatoren</span><b>${ss.length} · ${hhmm(ss.reduce((s, x) => s + (x.simTime || 0), 0))}</b></div>` : ''}</div></section>
+    ${ss.length ? `<div class="group-h"><span>Simulator</span></div><section class="card" style="padding:4px 14px">${ss.map(simRow).join('')}</section>` : ''}
+    ${fs.length ? `${ss.length ? '<div class="group-h"><span>Flüge</span></div>' : ''}<section class="card" style="padding:4px 14px">${fs.map(flightRow).join('')}</section>` : ''}</div>`);
 }
 
 /* ---------- Monats-/Jahresauswahl ---------- */
@@ -735,7 +744,7 @@ async function showSettings() {
       <div class="fs-f">Deine Daten liegen nur auf diesem Gerät${persisted ? ' (dauerhaft gespeichert)' : ''}. Exportiere regelmäßig eine Sicherung, z. B. in iCloud Drive.</div></div>
     <div><div class="fs-h">Daten</div><div class="stack-v">
       <button class="btn danger" data-act="wipe">Alle Flüge und Diensttage löschen</button></div></div>
-    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.8.2 (Web-App).</p>
+    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.8.3 (Web-App).</p>
   </div>`, p => {
     p.addEventListener('input', e => {
       const t = e.target;
@@ -1126,9 +1135,16 @@ async function repairRoster() {
     // Rang je Personalnummer aus allen Crewlisten (Cube-Pläne nennen CP/FO)
     const rankOf = new Map();
     for (const f of [...S.flights, ...S.sims, ...S.dh]) for (const m of f.crew || []) if (m.pk && ['CP', 'FO', 'SO'].includes(m.rank)) rankOf.set(m.pk, m.rank);
+    // Personalnummer per Name ergänzen, damit eine Person nicht doppelt erscheint („BIESNER, JOERG“ = „Joerg Biesner“)
+    const nameKey = n => norm(String(n || '').replace(/^([^,]+),\s*(.+)$/, '$2 $1')).replace(/[^A-Z]+/g, ' ').trim();
+    const pkOf = new Map();
+    for (const f of [...S.flights, ...S.sims, ...S.dh]) for (const m of f.crew || []) if (m.pk && m.name) {
+      const k = nameKey(m.name); pkOf.set(k, pkOf.has(k) && pkOf.get(k) !== m.pk ? null : m.pk);
+    }
     const fix = [...S.flights, ...S.sims].filter(f => {
       if (f.source !== 'offblock') return false;
       let changed = addSelf(f);
+      for (const m of f.crew || []) if (!m.pk && !m.self && pkOf.get(nameKey(m.name))) { m.pk = pkOf.get(nameKey(m.name)); changed = true; }
       // OFFBLOCK führt Sim-Teilnehmer im Kabinenfeld ohne Rolle: als Pilot zeigen, Rang nur wenn aus Cube bekannt
       if (f.kind === 'sim') for (const m of f.crew) if (m.rank === 'DH') { m.rank = rankOf.get(m.pk) || 'PI'; changed = true; }
       // Florian flog alle Flüge nach IFR: leere IFR-Zeit aus der OFFBLOCK-CSV = Blockzeit (22.12.)

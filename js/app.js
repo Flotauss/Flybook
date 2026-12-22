@@ -744,7 +744,7 @@ async function showSettings() {
       <div class="fs-f">Deine Daten liegen nur auf diesem Gerät${persisted ? ' (dauerhaft gespeichert)' : ''}. Exportiere regelmäßig eine Sicherung, z. B. in iCloud Drive.</div></div>
     <div><div class="fs-h">Daten</div><div class="stack-v">
       <button class="btn danger" data-act="wipe">Alle Flüge und Diensttage löschen</button></div></div>
-    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.8.3 (Web-App).</p>
+    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.8.4 (Web-App).</p>
   </div>`, p => {
     p.addEventListener('input', e => {
       const t = e.target;
@@ -797,7 +797,7 @@ let pdfjs = null;
 /** Eigenen Eintrag in die Crewliste setzen (OFFBLOCK führt einen selbst nicht in der Crew). */
 function selfMember(f) {
   const pk = S.settings.pk || '';
-  const known = pk && S.flights.flatMap(x => x.crew || []).find(m => m.pk === pk && m.name.includes(','));
+  const known = pk && [...S.flights, ...S.sims, ...S.dh].flatMap(x => x.crew || []).find(m => m.pk === pk && m.name.includes(','));
   const name = known?.name || (S.settings.name ? S.settings.name.toUpperCase() : 'ICH');
   return { pk, rank: f.fn === 'copilot' ? 'FO' : 'CP', ar: '', name, sen: known?.sen ?? null, base: known?.base || S.settings.base || '', self: true };
 }
@@ -1141,6 +1141,17 @@ async function repairRoster() {
     for (const f of [...S.flights, ...S.sims, ...S.dh]) for (const m of f.crew || []) if (m.pk && m.name) {
       const k = nameKey(m.name); pkOf.set(k, pkOf.has(k) && pkOf.get(k) !== m.pk ? null : m.pk);
     }
+    // „Ich“ durch den eigenen Namen ersetzen (aus Cube-Crewlisten, sonst aus den Einstellungen)
+    const me = S.settings.pk && [...S.flights, ...S.sims, ...S.dh].flatMap(x => x.crew || []).find(m => m.pk === S.settings.pk && m.name.includes(','));
+    const myName = me?.name || (S.settings.name ? S.settings.name.toUpperCase() : '');
+    if (me && !S.settings.name) { S.settings.name = displayName(me.name); saveSettings(); }
+    const isMe = m => m.self || (S.settings.pk && m.pk === S.settings.pk);
+    const renamed = myName ? [...S.flights, ...S.sims, ...S.dh].filter(f => {
+      let c = false;
+      for (const m of f.crew || []) if (isMe(m) && /^ich$/i.test(m.name.trim())) { m.name = myName; c = true; }
+      return c;
+    }) : [];
+    if (renamed.length) await db.putMany('flights', renamed);
     const fix = [...S.flights, ...S.sims].filter(f => {
       if (f.source !== 'offblock') return false;
       let changed = addSelf(f);

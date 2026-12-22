@@ -1,5 +1,5 @@
 // Offline-Cache: App-Dateien werden beim ersten Aufruf gespeichert.
-const CACHE = 'flybook-v0.8.0';
+const CACHE = 'flybook-v0.8.1';
 const FILES = ['./', 'index.html', 'app.css', 'manifest.webmanifest', 'js/app.js', 'js/store.js', 'js/logic.js', 'js/night.js', 'js/airports.js', 'js/cube-import.js', 'js/offblock-import.js', 'js/ical-import.js', 'js/secret.js', 'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs',
   'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 

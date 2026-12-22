@@ -319,17 +319,28 @@ setInterval(() => { const u = $('#utc'); if (u) { const d = new Date(); u.textCo
 function filteredFlights() {
   const q = S.fsearch.trim().toUpperCase();
   if (!q) return S.flights;
-  return S.flights.filter(f => [f.flightNumber, f.dep, f.arr, f.reg, f.type, f.picName, f.remarks].some(v => String(v || '').toUpperCase().includes(q))
-    || (f.crew || []).some(c => c.name.toUpperCase().includes(q)));
+  return S.flights.filter(f => hit(q, [f.flightNumber, f.dep, f.arr, f.reg, f.type, f.picName, f.remarks, ...(f.crew || []).map(c => c.name)]));
 }
+
+// Suche ohne Rücksicht auf Umlaute/Akzente: „Jörg“ findet „Joerg“ und umgekehrt
+const norm = v => String(v || '').toUpperCase().replace(/Ä/g, 'AE').replace(/Ö/g, 'OE').replace(/Ü/g, 'UE').replace(/ß/g, 'SS')
+  .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const hit = (q, vals) => { // jedes Suchwort muss vorkommen, Reihenfolge egal („Jörg Biesner“ = „BIESNER, JOERG“)
+  const words = norm(q).split(/[\s,]+/).filter(Boolean); if (!words.length) return true;
+  const hay = vals.map(norm).join(' | '); return words.every(w => hay.includes(w));
+};
+const simMatches = () => S.sims.filter(x => hit(S.fsearch, [x.session, x.dep, x.type, x.remarks, ...(x.crew || []).map(c => c.name)]));
 
 function flightList() {
   const list = filteredFlights();
   if (!S.flights.length) return '<div class="empty">Noch keine Flüge. Tippe oben auf +, um einen Flug zu erfassen.</div>';
-  if (!list.length) return '<div class="empty">Keine Treffer.</div>';
+  const sims = S.fsearch.trim() ? simMatches() : [];
+  const simPart = sims.length ? `<div class="group-h"><span>Simulator · ${sims.length} Treffer</span><span class="num">${hhmm(sims.reduce((a, x) => a + (x.simTime || 0), 0))} h</span></div>
+    <section class="card" style="padding:4px 14px">${[...sims].sort((a, b) => b.off - a.off).map(simRow).join('')}</section>` : '';
+  if (!list.length) return simPart || '<div class="empty">Keine Treffer.</div>';
   const groups = new Map();
   for (const f of list) { const k = monthStart(f.off); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(f); }
-  return [...groups.entries()].sort((a, b) => b[0] - a[0]).map(([k, fs]) =>
+  return simPart + [...groups.entries()].sort((a, b) => b[0] - a[0]).map(([k, fs]) =>
     `<div class="group-h"><span>${monthYear(k)}</span><span class="num">${hhmm(fs.reduce((s, f) => s + block(f), 0))} h</span></div>
      <section class="card" style="padding:4px 14px">${fs.map(flightRow).join('')}</section>`).join('');
 }
@@ -374,16 +385,17 @@ function easaTable() {
   </table></div><p class="muted small">Orange = Planzeiten aus dem Dienstplan, nicht in der Summe. Tipp: iPhone quer halten.</p>`;
 }
 
+const simRow = x => `<button class="flight" data-act="flight" data-id="${esc(x.id)}">
+      <div class="d"><b>${new Date(x.off).getUTCDate()}</b><span>${MON[new Date(x.off).getUTCMonth()]} ${String(new Date(x.off).getUTCFullYear()).slice(2)}</span></div>
+      <div class="m"><div class="route">${esc(x.session || 'SIM')} <span class="badge blue">FSTD</span></div><div class="sub">${esc([x.dep, x.type, (x.crew || []).filter(c => !c.self && !(S.settings.pk && c.pk === S.settings.pk)).map(c => displayName(c.name)).join(', ')].filter(Boolean).join(' · '))}</div></div>
+      <div class="t"><b>${hhmm(x.simTime)}</b><span>${time(x.off)}–${time(x.on)}</span></div></button>`;
 function simList() {
-  const q = S.fsearch.trim().toUpperCase();
-  const list = S.sims.filter(x => !q || [x.session, x.dep, x.type, x.remarks, ...(x.crew || []).map(c => c.name)].some(v => String(v || '').toUpperCase().includes(q)));
-  if (!list.length) return '<div class="empty">Keine Simulator-Sitzungen. Sie kommen z. B. aus dem OFFBLOCK-Import.</div>';
+  const list = simMatches();
+  if (!S.sims.length) return '<div class="empty">Keine Simulator-Sitzungen. Sie kommen z. B. aus dem OFFBLOCK-Import.</div>';
+  if (!list.length) return '<div class="empty">Keine Treffer.</div>';
   const total = list.reduce((a, x) => a + (x.simTime || 0), 0);
   return `<div class="group-h"><span>${list.length} Sitzungen</span><span class="num">${hhmm(total)} h</span></div>
-    <section class="card" style="padding:4px 14px">${list.map(x => `<button class="flight" data-act="flight" data-id="${esc(x.id)}">
-      <div class="d"><b>${new Date(x.off).getUTCDate()}</b><span>${MON[new Date(x.off).getUTCMonth()]} ${String(new Date(x.off).getUTCFullYear()).slice(2)}</span></div>
-      <div class="m"><div class="route">${esc(x.session || 'SIM')} <span class="badge blue">FSTD</span></div><div class="sub">${esc([x.dep, x.type, (x.crew || []).map(c => displayName(c.name)).join(', ')].filter(Boolean).join(' · '))}</div></div>
-      <div class="t"><b>${hhmm(x.simTime)}</b><span>${time(x.off)}–${time(x.on)}</span></div></button>`).join('')}</section>`;
+    <section class="card" style="padding:4px 14px">${list.map(simRow).join('')}</section>`;
 }
 const fmodeHtml = () => S.fmode === 'list' ? flightList() : S.fmode === 'table' ? easaTable() : simList();
 
@@ -399,7 +411,7 @@ function viewFlights() {
 function crewMatches(m) {
   if (S.cockpit && !isCockpit(m)) return false;
   const q = S.csearch.trim().toUpperCase();
-  return !q || m.name.toUpperCase().includes(q) || String(m.pk || '').toUpperCase().includes(q);
+  return hit(q, [m.name, m.pk]);
 }
 function people() {
   const map = new Map();
@@ -723,7 +735,7 @@ async function showSettings() {
       <div class="fs-f">Deine Daten liegen nur auf diesem Gerät${persisted ? ' (dauerhaft gespeichert)' : ''}. Exportiere regelmäßig eine Sicherung, z. B. in iCloud Drive.</div></div>
     <div><div class="fs-h">Daten</div><div class="stack-v">
       <button class="btn danger" data-act="wipe">Alle Flüge und Diensttage löschen</button></div></div>
-    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.8.0 (Web-App).</p>
+    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.8.1 (Web-App).</p>
   </div>`, p => {
     p.addEventListener('input', e => {
       const t = e.target;

@@ -24,6 +24,7 @@ const TYPES = { '339': 'A339', '338': 'A338', '333': 'A333', '332': 'A332', '320
 const TIME = /^\d{2}:\d{2}$/;
 const IATA = /^[A-Z]{3}$/;
 const FLIGHT = /^[A-Z0-9]{2}\d{1,4}[A-Z]?$/;
+const SIMCODE = /^(N330|330C|RC\d|TT\d|OPC|LPC|FFS)/; // Simulator-Sessions im Dienstplan
 
 /** PDF laden und auswerten. `pdfjsLib` ist das importierte pdf.js-Modul. */
 export async function importCubePdf(data, pdfjsLib, opts = {}) {
@@ -131,7 +132,7 @@ const at = (dayMs, hm) => dayMs + (Number(hm.slice(0, 2)) * 60 + Number(hm.slice
 // ---------- Dienstplan ----------
 
 function parseRoster(rows, { year, month, hotels, crews, now, warnings }) {
-  const flights = [], duties = [];
+  const flights = [], duties = [], sims = [];
   let cols = null, lastDay = null, open = null, prev = null;
   let shift = null, prevDn = null; // Zeilen vom Vor-/Folgemonat am Tabellenanfang bzw. -ende
   const remarkSkip = new Set(['P']);
@@ -199,6 +200,11 @@ function parseRoster(rows, { year, month, hotels, crews, now, warnings }) {
       } else open = f;
       flights.push(f); prev = f;
     } else if (duty) {
+      // Simulator-Termin, z. B. „N330_1_C C3 08:15 FRA 09:15 - 13:15“
+      if (SIMCODE.test(duty) && IATA.test(routing[0] || '') && TIME.test(routing[1] || '') && routing[2] === '-' && TIME.test(routing[3] || '')) {
+        const off = at(day, routing[1]); let on = at(day, routing[3]); if (on <= off) on += DAY;
+        sims.push({ code: duty, loc: routing[0], off, on, crewCode: (c.Crew || [])[0] });
+      }
       duties.push({ id: `cube-d-${iso(day)}`, source: 'roster', date: day, code: duty, loc: routing.find(s => IATA.test(s)) || '' });
       prev = null;
     } else prev = null;
@@ -227,7 +233,18 @@ function parseRoster(rows, { year, month, hotels, crews, now, warnings }) {
       planned: f.on > now,
     };
   });
-  return { flights: out, duties };
+  const simOut = sims.map(m => {
+    const mins = Math.round((m.on - m.off) / 60000);
+    const crew = (crews[m.crewCode] || []).map(x => ({ ...x }));
+    return {
+      id: `cube-sim-${new Date(m.off).toISOString().slice(0, 16).replace(/[-:T]/g, '')}`, source: 'roster', kind: 'sim',
+      session: m.code, flightNumber: m.code, dep: m.loc, arr: m.loc, off: m.off, on: m.on, to: null, ldg: null,
+      type: 'S330', reg: '', simTime: mins, mp: true, me: true, fn: 'pic', picName: 'SELF', pf: false,
+      toD: 0, toN: 0, ldD: 0, ldN: 0, ifr: 0, night: 0, nightManual: true, crew, crewCode: m.crewCode || '',
+      hotel: '', remarks: '', planned: m.on > now,
+    };
+  });
+  return { flights: [...out, ...simOut], duties };
 }
 
 /** Erster Zeitpunkt des Dienstes: UTC-Uhrzeit, deren geschätzte Ortszeit am Abflugort auf das Zeilendatum fällt. */

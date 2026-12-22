@@ -135,7 +135,7 @@ const RI = {
 };
 const KIND = { flight: '#1e88e5', hotel: '#a640e0', home: '#43b649', free: '#43b649', planned: '#8a94a6', dh: '#9aa3b5', standby: '#f0a020' };
 const dutyKind = c => ({ ORT: ['home', RI.home], OFF: ['free', RI.moon], U: ['free', RI.palm], V: ['free', RI.palm] }[c] || (/^(SB|RES|RB)/.test(c) ? ['standby', RI.clock] : ['home', RI.home]));
-const dutyText = d => DUTY[d.code] || d.desc || (/^SB\d*KO$/.test(d.code) ? 'Bereitschaft vor geplantem Flug' : /^SB(\d+)$/.test(d.code) ? `Standby (${d.code.slice(2)} min)` : '');
+const dutyText = d => DUTY[d.code] || d.desc || (/^(N330|330C|RC\d|TT\d|OPC|LPC|FFS)/.test(d.code) ? 'Simulator' : /^SB\d*KO$/.test(d.code) ? 'Bereitschaft vor geplantem Flug' : /^SB(\d+)$/.test(d.code) ? `Standby (${d.code.slice(2)} min)` : '');
 const foreign = c => !(airport(c)?.icao || '').startsWith('ED'); // Ortswechsel im Ausland = Teil der Tour (z. B. ZNZ → MBA)
 const WDS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
 const pad2 = n => String(n).padStart(2, '0');
@@ -723,7 +723,7 @@ async function showSettings() {
       <div class="fs-f">Deine Daten liegen nur auf diesem Gerät${persisted ? ' (dauerhaft gespeichert)' : ''}. Exportiere regelmäßig eine Sicherung, z. B. in iCloud Drive.</div></div>
     <div><div class="fs-h">Daten</div><div class="stack-v">
       <button class="btn danger" data-act="wipe">Alle Flüge und Diensttage löschen</button></div></div>
-    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.7.5 (Web-App).</p>
+    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.7.6 (Web-App).</p>
   </div>`, p => {
     p.addEventListener('input', e => {
       const t = e.target;
@@ -839,7 +839,12 @@ async function mergeRoster(r, prune = null) {
   const existing = new Map(rosterFlights().map(f => [f.id, f]));
   let added = 0, updated = 0, kept = 0, removed = 0;
   const out = [];
+  // Schon aus OFFBLOCK vorhanden (gleiche Strecke, Abflug ±3 h)? Dann nicht doppelt anlegen.
+  const near = (a, b) => a.dep === b.dep && a.arr === b.arr && Math.abs(a.off - b.off) < 3 * 3600000;
+  const others = [...rosterFlights(), ...S.sims].filter(f => f.source !== 'roster');
   for (const f of r.flights) {
+    if (others.some(o => (o.kind === 'sim') === (f.kind === 'sim') && near(o, f))) { kept++; continue; }
+    if (f.kind === 'sim') { existing.has(f.id) || S.sims.some(o => o.id === f.id) ? updated++ : added++; out.push(f); continue; }
     if (f.deadhead) f.dh = true;
     if (f.dh) { Object.assign(f, { night: 0, nightManual: true, ifr: 0, pf: false, cubeLanding: false, ldD: 0, ldN: 0 }); existing.has(f.id) ? updated++ : added++; out.push(f); continue; }
     const old = existing.get(f.id);

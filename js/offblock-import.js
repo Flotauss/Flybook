@@ -143,7 +143,7 @@ export function parseOffblockCsv(text, self = {}) {
       pf: yes(r['Pilot flying']),
       toD: num(r['Take off day (count)']), toN: num(r['Take off night (count)']),
       ldD: num(r['Landing day (count)']), ldN: num(r['Landing night (count)']),
-      ifr: mins(r.IFR), night: mins(r['Night time']), nightManual: true,
+      ifr: mins(r.IFR) || total, night: mins(r['Night time']), nightManual: true,
     });
     if (!type) warnings.push(`${r.Date} ${base.flightNumber}: kein Muster angegeben`);
   }

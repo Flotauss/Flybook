@@ -723,7 +723,7 @@ async function showSettings() {
       <div class="fs-f">Deine Daten liegen nur auf diesem Gerät${persisted ? ' (dauerhaft gespeichert)' : ''}. Exportiere regelmäßig eine Sicherung, z. B. in iCloud Drive.</div></div>
     <div><div class="fs-h">Daten</div><div class="stack-v">
       <button class="btn danger" data-act="wipe">Alle Flüge und Diensttage löschen</button></div></div>
-    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.7.8 (Web-App).</p>
+    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.7.9 (Web-App).</p>
   </div>`, p => {
     p.addEventListener('input', e => {
       const t = e.target;
@@ -1114,6 +1114,8 @@ async function repairRoster() {
     const fix = [...S.flights, ...S.sims].filter(f => {
       if (f.source !== 'offblock') return false;
       let changed = addSelf(f);
+      // Florian flog alle Flüge nach IFR: leere IFR-Zeit aus der OFFBLOCK-CSV = Blockzeit (22.12.)
+      if (f.kind !== 'sim' && !f.dh && !f.ifr) { f.ifr = block(f); changed = true; }
       if (f.fn === 'pic' && f.picName && f.picName !== 'SELF') {
         const m = f.crew.find(c => c.name === f.picName && !c.self); if (m) m.ar = 'Ausbilder';
         f.picName = 'SELF'; changed = true;

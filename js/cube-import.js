@@ -133,6 +133,7 @@ const at = (dayMs, hm) => dayMs + (Number(hm.slice(0, 2)) * 60 + Number(hm.slice
 function parseRoster(rows, { year, month, hotels, crews, now, warnings }) {
   const flights = [], duties = [];
   let cols = null, lastDay = null, open = null, prev = null;
+  let shift = null, prevDn = null; // Zeilen vom Vor-/Folgemonat am Tabellenanfang bzw. -ende
   const remarkSkip = new Set(['P']);
 
   for (const r of rows) {
@@ -150,7 +151,13 @@ function parseRoster(rows, { year, month, hotels, crews, now, warnings }) {
       if (prev && !c.Date) prev.remarkLines.push(text);
       continue;
     }
-    const day = second ? lastDay : Date.UTC(year, month - 1, Number(dayNum));
+    if (!second) {
+      const dn = Number(dayNum);
+      if (shift === null) shift = dn > 20 ? -1 : 0;
+      else if (dn < prevDn - 20) shift++;
+      prevDn = dn;
+    }
+    const day = second ? lastDay : Date.UTC(year, month - 1 + shift, Number(dayNum));
     lastDay = day;
     const duty = (c.Duty || []).join(' ');
 

@@ -131,9 +131,12 @@ const RI = {
   home: '<svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-5h4v5"/></svg>',
   palm: '<svg viewBox="0 0 24 24"><path d="M12 21c0-5 .5-9 2-12M14 9c-1-3-4-4-7-3M14 9c2-2 5-2 7 0M14 9c1-3 4-4 6-3M14 9c-2-1-5 0-6 3"/></svg>',
   moon: '<svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>',
+  clock: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
 };
-const KIND = { flight: '#1e88e5', hotel: '#a640e0', home: '#43b649', free: '#43b649', planned: '#8a94a6', dh: '#9aa3b5' };
-const dutyKind = c => ({ ORT: ['home', RI.home], OFF: ['free', RI.moon], U: ['free', RI.palm], V: ['free', RI.palm] }[c] || ['home', RI.home]);
+const KIND = { flight: '#1e88e5', hotel: '#a640e0', home: '#43b649', free: '#43b649', planned: '#8a94a6', dh: '#9aa3b5', standby: '#f0a020' };
+const dutyKind = c => ({ ORT: ['home', RI.home], OFF: ['free', RI.moon], U: ['free', RI.palm], V: ['free', RI.palm] }[c] || (/^(SB|RES|RB)/.test(c) ? ['standby', RI.clock] : ['home', RI.home]));
+const dutyText = d => DUTY[d.code] || d.desc || (/^SB\d*KO$/.test(d.code) ? 'Bereitschaft vor geplantem Flug' : /^SB(\d+)$/.test(d.code) ? `Standby (${d.code.slice(2)} min)` : '');
+const foreign = c => !(airport(c)?.icao || '').startsWith('ED'); // Ortswechsel im Ausland = Teil der Tour (z. B. ZNZ → MBA)
 const WDS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
 const pad2 = n => String(n).padStart(2, '0');
 
@@ -146,7 +149,7 @@ function rosterDay(day) {
   // Aufenthalt außerhalb der Homebase: letzter Flug vor Tagesende
   const before = sorted.filter(f => f.on <= day + DAY).pop();
   const next = before ? sorted.find(f => f.off >= before.on) : null;
-  const away = before && before.arr !== base && (!next || (next.off > day && next.dep === before.arr)) && (next ? next.off - before.on : day - before.on) < 8 * DAY ? before : null;
+  const away = before && before.arr !== base && (!next || (next.off > day && (next.dep === before.arr || (foreign(before.arr) && foreign(next.dep))))) && (next ? next.off - before.on : day - before.on) < 8 * DAY ? before : null;
   return { flights, starting, duty, away, next };
 }
 
@@ -157,7 +160,8 @@ function layovers() {
   const fl = rosterFlights().sort((a, b) => a.off - b.off), out = [];
   for (let i = 0; i < fl.length - 1; i++) {
     const a = fl[i], b = fl[i + 1];
-    if (a.arr !== base && b.dep === a.arr && b.off > a.on && b.off - a.on < 8 * DAY && (a.hotel || b.off - a.on >= TURN)) out.push({ from: a.on, to: b.off, stn: a.arr, hotel: a.hotel });
+    const same = b.dep === a.arr || (foreign(a.arr) && foreign(b.dep));
+    if (a.arr !== base && same && b.off > a.on && b.off - a.on < 8 * DAY && (a.hotel || b.off - a.on >= TURN)) out.push({ from: a.on, to: b.off, stn: b.dep === a.arr ? a.arr : `${a.arr}/${b.dep}`, hotel: a.hotel });
   }
   return out;
 }
@@ -204,14 +208,14 @@ function listDay(day) {
       `<b>${esc(f.flightNumber.replace(/^([A-Z]{2})(\d)/, '$1 $2'))}</b>${f.dh ? '<span>DH</span>' : landings(f) ? `<span>${landings(f)} Landung${landings(f) > 1 ? 'en' : ''}</span>` : `<span>${hhmm(block(f))}</span>`}`,
       `data-act="flight" data-id="${esc(f.id)}"`));
     const nxt = rosterFlights().filter(x => x.off >= f.on).sort((a, b) => a.off - b.off)[0];
-    if (f.arr !== (S.settings.base || 'FRA') && (!nxt || nxt.dep === f.arr) && (f.hotel || (nxt && nxt.off - f.on >= TURN))) {
+    if (f.arr !== (S.settings.base || 'FRA') && (!nxt || nxt.dep === f.arr || (foreign(f.arr) && foreign(nxt.dep))) && (f.hotel || (nxt && nxt.off - f.on >= TURN))) {
       const days = nxt ? Math.round((dayStart(nxt.off) - dayStart(f.on)) / DAY) : 0;
       items.push(rItem(RI.bed, KIND.hotel, esc(f.hotel ? f.hotel.split('·')[0].trim() : 'Layover ' + f.arr),
         `${esc(f.arr)} · ${time(f.on)} – ${nxt ? time(nxt.off) + (days ? ' +' + days : '') : '…'}${f.hotel && f.hotel.includes('·') ? ' · ' + esc(f.hotel.split('·').slice(1).join('·').trim()) : ''}`));
     }
   }
-  if (!r.starting.length && r.away) items.push(rItem(RI.bed, KIND.hotel, `Layover ${esc(r.away.arr)}`, esc(r.away.hotel || '')));
-  if (r.duty) { const [k, ic] = dutyKind(r.duty.code); items.push(rItem(ic, KIND[k], esc(r.duty.code), esc(DUTY[r.duty.code] || r.duty.desc || ''))); }
+  if (!r.starting.length && r.away) items.push(rItem(RI.bed, KIND.hotel, `Layover ${esc(r.away.arr)}${r.next && r.next.dep !== r.away.arr ? ' → ' + esc(r.next.dep) : ''}`, esc(r.away.hotel || '')));
+  if (r.duty) { const [k, ic] = dutyKind(r.duty.code); items.push(rItem(ic, KIND[k], esc(r.duty.code), esc(dutyText(r.duty)))); }
   const d = new Date(day);
   return `<div class="rday ${day === dayStart(Date.now()) ? 'today' : ''}" id="d${day}" data-day="${day}">
     <div class="rh">${WDS[d.getUTCDay()]}. ${pad2(d.getUTCDate())}.${pad2(d.getUTCMonth() + 1)}.${day === dayStart(Date.now()) ? ' · Heute' : ''}</div>
@@ -719,7 +723,7 @@ async function showSettings() {
       <div class="fs-f">Deine Daten liegen nur auf diesem Gerät${persisted ? ' (dauerhaft gespeichert)' : ''}. Exportiere regelmäßig eine Sicherung, z. B. in iCloud Drive.</div></div>
     <div><div class="fs-h">Daten</div><div class="stack-v">
       <button class="btn danger" data-act="wipe">Alle Flüge und Diensttage löschen</button></div></div>
-    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.7.3 (Web-App).</p>
+    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.7.4 (Web-App).</p>
   </div>`, p => {
     p.addEventListener('input', e => {
       const t = e.target;
@@ -1052,6 +1056,36 @@ document.addEventListener('click', async e => {
 addEventListener('hashchange', () => { closeSheet(); render(); scrollTo(0, 0); });
 addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.hidden) closeSheet(); });
 
+/* Reparatur von Import-Fehlern älterer Versionen:
+   1. Flug aus dem Cube-Kalender mit Ortsdatum statt UTC-Datum (Abholung/Check-in liegt nach dem Abflug) → Zwilling einen Tag später behalten bzw. verschieben.
+   2. Flug vom Monatsende des Vormonats, der im PDF des Folgemonats oben steht und dort fälschlich auf den Monatsletzten gelegt wurde. */
+async function repairRoster() {
+  const all = rosterFlights().filter(f => f.source === 'roster');
+  const key = f => `${f.flightNumber}|${f.dep}|${f.arr}`;
+  const hm = t => t % DAY, dur = f => f.on - f.off;
+  const del = new Set(), put = [];
+  for (const f of all) {
+    const twins = all.filter(g => g !== f && key(g) === key(f) && hm(g.off) === hm(f.off) && dur(g) === dur(f));
+    const late = (f.pickUp && f.pickUp > f.off) || (f.checkIn && f.checkIn > f.off);
+    if (late) {
+      if (twins.some(g => g.off === f.off + DAY)) del.add(f.id);
+      else { f.off += DAY; f.on += DAY; if (f.pickUp && f.pickUp > f.off) f.pickUp -= DAY; put.push(f); }
+      continue;
+    }
+    const d = new Date(f.off);
+    if (d.getUTCDate() >= 28) {
+      const prevMonth = twins.find(g => { const e = new Date(g.off); return e.getUTCDate() === d.getUTCDate() && (e.getUTCMonth() + 1) % 12 === d.getUTCMonth(); });
+      const seq = rosterFlights().sort((a, b) => a.off - b.off), i = seq.indexOf(f), nx = seq[i + 1];
+      const broken = nx && nx.dep !== f.arr && nx.off - f.off < 3 * DAY;
+      if (prevMonth && broken) del.add(f.id);
+    }
+  }
+  for (const id of del) await db.remove('flights', id);
+  const keep = put.filter(f => !del.has(f.id));
+  if (keep.length) await db.putMany('flights', keep);
+  return del.size + keep.length;
+}
+
 /* ---------- Start ---------- */
 (async () => {
   try {
@@ -1073,6 +1107,7 @@ addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.hidden) clos
       return changed;
     });
     if (fix.length) { await db.putMany('flights', fix); await load(); }
+    if (await repairRoster()) await load();
     db.persist();
   } catch (err) {
     $('#view').innerHTML = `<div class="empty">Speicher nicht verfügbar (${esc(err?.message || err)}). Im privaten Modus kann Flybook keine Daten sichern.</div>`;

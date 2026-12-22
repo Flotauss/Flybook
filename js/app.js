@@ -723,7 +723,7 @@ async function showSettings() {
       <div class="fs-f">Deine Daten liegen nur auf diesem Gerät${persisted ? ' (dauerhaft gespeichert)' : ''}. Exportiere regelmäßig eine Sicherung, z. B. in iCloud Drive.</div></div>
     <div><div class="fs-h">Daten</div><div class="stack-v">
       <button class="btn danger" data-act="wipe">Alle Flüge und Diensttage löschen</button></div></div>
-    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.7.7 (Web-App).</p>
+    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.7.8 (Web-App).</p>
   </div>`, p => {
     p.addEventListener('input', e => {
       const t = e.target;
@@ -1069,16 +1069,24 @@ async function repairRoster() {
   const key = f => `${f.flightNumber}|${f.dep}|${f.arr}`;
   const hm = t => t % DAY, dur = f => f.on - f.off;
   const del = new Set(), put = [];
-  for (const f of all) {
-    const twins = all.filter(g => g !== f && key(g) === key(f) && hm(g.off) === hm(f.off) && dur(g) === dur(f));
-    // Dieselbe Strecke genau 24 h später nochmal: Kopie mit falschem (Orts-)Datum aus dem Cube-Kalender → frühere löschen
-    if (twins.some(g => g.off === f.off + DAY)) { del.add(f.id); continue; }
-    const late = (f.pickUp && f.pickUp > f.off) || (f.checkIn && f.checkIn > f.off);
-    if (late) {
-      if (twins.some(g => g.off === f.off + DAY)) del.add(f.id);
-      else { f.off += DAY; f.on += DAY; if (f.pickUp && f.pickUp > f.off) f.pickUp -= DAY; put.push(f); }
-      continue;
+  // Einmalig: Flüge aus Cube-PDFs bis v0.7.7 lagen einen Tag zu spät, wenn Abholung/Check-in vor Mitternacht UTC lagen
+  // (das Zeilendatum ist das UTC-Datum des Abflugs). Erkennbar an Crew-Code (nur PDF) und Dienstbeginn am Vortag des Abflugs.
+  {
+    for (const f of all) {
+      const first = f.pickUp || f.checkIn;
+      if (!f.crewCode || f.utcDay || !first || Math.floor(first / DAY) >= Math.floor(f.off / DAY)) continue;
+      del.add(f.id);
+      const g = { ...f, utcDay: true, off: f.off - DAY, on: f.on - DAY, pickUp: f.pickUp ? f.pickUp - DAY : f.pickUp, checkIn: f.checkIn ? f.checkIn - DAY : f.checkIn };
+      g.id = `cube-${g.flightNumber}-${new Date(g.off).toISOString().slice(0, 10)}-${g.dep}`;
+      if (all.some(h => h.id === g.id || (key(h) === key(g) && h.off === g.off))) continue; // richtige Fassung existiert schon
+      if (!g.nightManual) { const n = computeNight(g.dep, g.arr, g.off, g.on); if (n) g.night = n.night; }
+      if (g.cubeLanding && (g.ldD || g.ldN)) { g.ldD = g.ldN = 0; landingFrom(g); }
+      put.push(g);
     }
+  }
+  for (const f of all) {
+    if (del.has(f.id)) continue;
+    const twins = all.filter(g => g !== f && key(g) === key(f) && hm(g.off) === hm(f.off) && dur(g) === dur(f));
     const d = new Date(f.off);
     if (d.getUTCDate() >= 28) {
       const prevMonth = twins.find(g => { const e = new Date(g.off); return e.getUTCDate() === d.getUTCDate() && (e.getUTCMonth() + 1) % 12 === d.getUTCMonth(); });
@@ -1088,9 +1096,8 @@ async function repairRoster() {
     }
   }
   for (const id of del) await db.remove('flights', id);
-  const keep = put.filter(f => !del.has(f.id));
-  if (keep.length) await db.putMany('flights', keep);
-  return del.size + keep.length;
+  if (put.length) await db.putMany('flights', put);
+  return del.size + put.length;
 }
 
 /* ---------- Start ---------- */

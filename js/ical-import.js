@@ -43,7 +43,7 @@ export function importCubeIcal(text, opt = {}) {
   const head = text.match(/X-WR-CALNAME:.*?(\d{6}[A-Z])/);
   const pk = opt.pk || (head ? head[1] : '');
   const events = parseIcalEvents(text).map(e => ({ ...e, start: icalDate(e.DTSTART), end: icalDate(e.DTEND) }))
-    .filter(e => e.start != null); // Dateireihenfolge beibehalten: P/U und C/I stehen direkt vor ihrem Flug
+    .filter(e => e.start != null).sort((a, b) => a.start - b.start);
 
   const flights = [], dutyMap = new Map(), warnings = [];
   let pendingPU = null, pendingCI = null, lo = Infinity, hi = -Infinity;
@@ -73,10 +73,6 @@ export function importCubeIcal(text, opt = {}) {
       if (me) me.self = true;
       const cockpit = crew.filter(m => ['CP', 'FO', 'SO'].includes(m.rank)).length;
       const deadhead = !!dhp || (!me && crew.length > 0);
-      // Reihenfolge Abholung ≤ Check-in ≤ Abflug sicherstellen (Cube setzt teils das Ortsdatum statt des UTC-Datums)
-      if (pendingPU != null && pendingCI != null) while (pendingCI < pendingPU) pendingCI += DAY;
-      const ref = pendingCI ?? pendingPU;
-      if (ref != null) while (e.start < ref) { e.start += DAY; e.end += DAY; }
       const blk = Math.round((e.end - e.start) / 60000);
       flights.push({
         id: `cube-${fn}-${iso(e.start)}-${dep}`, source: 'roster', flightNumber: fn, dep, arr,

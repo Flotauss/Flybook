@@ -182,12 +182,12 @@ function parseRoster(rows, { year, month, hotels, crews, now, warnings }) {
       if (!IATA.test(dep || '') || !TIME.test(off || '')) { warnings.push(`Tag ${dayNum}: Abflug für ${duty} nicht lesbar`); continue; }
       const ci = (c['C/I'] || [])[0];
       const pu = (c['P/U'] || [])[0];
-      const seq = [pu, ci, off].filter(t => t && TIME.test(t));
-      const first = firstUtc(day, seq[0], dep, warnings, duty);
-      let t0 = first, offMs = first;
-      for (const t of seq.slice(1)) { offMs = at(Math.floor(t0 / DAY) * DAY, t); if (offMs < t0) offMs += DAY; t0 = offMs; }
-      const puMs = pu && TIME.test(pu) ? first : null;
-      const ciMs = ci && TIME.test(ci) ? (puMs ? next(puMs, ci) : first) : null;
+      // Das Zeilendatum ist das UTC-Datum des Abflugs; Abholung und Check-in liegen davor, ggf. am Vortag
+      // (z. B. 14.12. „23:20 00:05 CUN 02:07“ → Abholung 13.12. 23:20, Check-in 14.12. 00:05, Abflug 14.12. 02:07).
+      const offMs = at(day, off);
+      const before = (ref, hm) => { let t = at(Math.floor(ref / DAY) * DAY, hm); if (t > ref) t -= DAY; return t; };
+      const ciMs = ci && TIME.test(ci) ? before(offMs, ci) : null;
+      const puMs = pu && TIME.test(pu) ? before(ciMs ?? offMs, pu) : null;
       const f = {
         duty: fno, dh: !!dhm, day, dep, offMs, typeRaw: (c.Type || [])[0], reg: (c.Reg || [])[0], pos: (c.Pos || [])[0],
         crewCode: (c.Crew || [])[0], hotelRef: (c.Hotel || [])[0], bt: (c.BT || [])[0], remarkLines: [],
@@ -230,7 +230,7 @@ function parseRoster(rows, { year, month, hotels, crews, now, warnings }) {
       crewCode: f.crewCode || '', hotel: hotels[f.hotelRef] || '', remarks, crew,
       checkIn: f.ciMs, pickUp: f.puMs, cubeLanding: f.arrFlag === 'L', pf: f.arrFlag === 'L',
       ...(f.dh ? { dh: true, ifr: 0, pf: false, cubeLanding: false, fn: 'dh', picName: '' } : {}),
-      planned: f.on > now,
+      planned: f.on > now, utcDay: true,
     };
   });
   const simOut = sims.map(m => {
@@ -247,21 +247,6 @@ function parseRoster(rows, { year, month, hotels, crews, now, warnings }) {
   return { flights: [...out, ...simOut], duties };
 }
 
-/** Erster Zeitpunkt des Dienstes: UTC-Uhrzeit, deren geschätzte Ortszeit am Abflugort auf das Zeilendatum fällt. */
-function firstUtc(day, hm, dep, warnings, duty) {
-  const ap = airport(dep);
-  if (!ap) { warnings.push(`${duty} am ${iso(day)}: Flughafen ${dep} unbekannt, Datum ungeprüft`); return at(day, hm); }
-  const offH = Math.round(ap.lon / 15);
-  for (const d of [day, day - DAY, day + DAY]) {
-    const utc = at(d, hm), local = utc + offH * 3600000;
-    if (Math.floor(local / DAY) * DAY === day) {
-      const lh = (local % DAY) / 3600000;
-      if (lh < 1.5 || lh > 22.5) warnings.push(`${duty} am ${iso(day)}: Dienstbeginn nahe Mitternacht Ortszeit, Datum bitte prüfen`);
-      return utc;
-    }
-  }
-  return at(day, hm);
-}
 const next = (fromMs, hm) => { let t = at(Math.floor(fromMs / DAY) * DAY, hm); if (t < fromMs) t += DAY; return t; };
 
 const iso = ms => new Date(ms).toISOString().slice(0, 10);

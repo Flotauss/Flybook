@@ -723,7 +723,7 @@ async function showSettings() {
       <div class="fs-f">Deine Daten liegen nur auf diesem Gerät${persisted ? ' (dauerhaft gespeichert)' : ''}. Exportiere regelmäßig eine Sicherung, z. B. in iCloud Drive.</div></div>
     <div><div class="fs-h">Daten</div><div class="stack-v">
       <button class="btn danger" data-act="wipe">Alle Flüge und Diensttage löschen</button></div></div>
-    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.7.9 (Web-App).</p>
+    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.8.0 (Web-App).</p>
   </div>`, p => {
     p.addEventListener('input', e => {
       const t = e.target;
@@ -1111,9 +1111,14 @@ async function repairRoster() {
     if (S.settings.pk === '100001A') { S.settings.pk = ''; saveSettings(); }
     if (junk.length) await load();
     // Bereits importierte OFFBLOCK-Daten: sich selbst in die Crewliste aufnehmen
+    // Rang je Personalnummer aus allen Crewlisten (Cube-Pläne nennen CP/FO)
+    const rankOf = new Map();
+    for (const f of [...S.flights, ...S.sims, ...S.dh]) for (const m of f.crew || []) if (m.pk && ['CP', 'FO', 'SO'].includes(m.rank)) rankOf.set(m.pk, m.rank);
     const fix = [...S.flights, ...S.sims].filter(f => {
       if (f.source !== 'offblock') return false;
       let changed = addSelf(f);
+      // OFFBLOCK führt Sim-Teilnehmer im Kabinenfeld ohne Rolle: als Pilot zeigen, Rang nur wenn aus Cube bekannt
+      if (f.kind === 'sim') for (const m of f.crew) if (m.rank === 'DH') { m.rank = rankOf.get(m.pk) || 'PI'; changed = true; }
       // Florian flog alle Flüge nach IFR: leere IFR-Zeit aus der OFFBLOCK-CSV = Blockzeit (22.12.)
       if (f.kind !== 'sim' && !f.dh && !f.ifr) { f.ifr = block(f); changed = true; }
       if (f.fn === 'pic' && f.picName && f.picName !== 'SELF') {

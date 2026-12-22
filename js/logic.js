@@ -59,10 +59,10 @@ export const FUNCTIONS = {
 };
 
 export const DUTY = { OFF: 'Frei', U: 'Urlaub', V: 'Teilzeit', ORT: 'Ortstag' };
-export const RANKS = { CP: 'Kapitän', FO: 'First Officer', SO: 'Second Officer', PU: 'Purser', ST: 'Flugbegleiter' };
-export const rankOrder = r => ({ CP: 0, FO: 1, SO: 2, PU: 3, ST: 4 }[r] ?? 5);
-export const rankColor = r => ({ CP: '#3b45c9', FO: '#2f7ae5', SO: '#2f7ae5', PU: '#e07a00' }[r] || '#14a3a3');
-export const isCockpit = m => ['CP', 'FO', 'SO'].includes(m.rank);
+export const RANKS = { CP: 'Kapitän', FO: 'First Officer', SO: 'Second Officer', PI: 'Pilot (Rolle unbekannt)', PU: 'Purser', ST: 'Flugbegleiter' };
+export const rankOrder = r => ({ CP: 0, FO: 1, SO: 2, PI: 2.5, PU: 3, ST: 4 }[r] ?? 5);
+export const rankColor = r => ({ CP: '#3b45c9', FO: '#2f7ae5', SO: '#2f7ae5', PI: '#6b7a99', PU: '#e07a00' }[r] || '#14a3a3');
+export const isCockpit = m => ['CP', 'FO', 'SO', 'PI'].includes(m.rank);
 
 export const block = f => Math.max(0, Math.round((f.on - f.off) / 60000));
 export const landings = f => (f.ldD || 0) + (f.ldN || 0);

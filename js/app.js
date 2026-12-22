@@ -723,7 +723,7 @@ async function showSettings() {
       <div class="fs-f">Deine Daten liegen nur auf diesem Gerät${persisted ? ' (dauerhaft gespeichert)' : ''}. Exportiere regelmäßig eine Sicherung, z. B. in iCloud Drive.</div></div>
     <div><div class="fs-h">Daten</div><div class="stack-v">
       <button class="btn danger" data-act="wipe">Alle Flüge und Diensttage löschen</button></div></div>
-    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.7.6 (Web-App).</p>
+    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.7.7 (Web-App).</p>
   </div>`, p => {
     p.addEventListener('input', e => {
       const t = e.target;
@@ -1071,6 +1071,8 @@ async function repairRoster() {
   const del = new Set(), put = [];
   for (const f of all) {
     const twins = all.filter(g => g !== f && key(g) === key(f) && hm(g.off) === hm(f.off) && dur(g) === dur(f));
+    // Dieselbe Strecke genau 24 h später nochmal: Kopie mit falschem (Orts-)Datum aus dem Cube-Kalender → frühere löschen
+    if (twins.some(g => g.off === f.off + DAY)) { del.add(f.id); continue; }
     const late = (f.pickUp && f.pickUp > f.off) || (f.checkIn && f.checkIn > f.off);
     if (late) {
       if (twins.some(g => g.off === f.off + DAY)) del.add(f.id);

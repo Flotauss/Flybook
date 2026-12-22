@@ -142,13 +142,16 @@ function parseRoster(rows, { year, month, hotels, crews, now, warnings }) {
     const c = assign(r.line, cols);
     const dayStr = (c.Date || []).filter(s => !remarkSkip.has(s));
     const dayNum = dayStr.find(s => /^\d{1,2}$/.test(s));
-    const routing = c.Routing || [];
+    let routing = c.Routing || [];
 
-    const second = !dayNum && lastDay != null && /^DH\//.test((c.Duty || []).join(' ')); // zweiter Dienst am selben Tag (ohne Datum)
+    const dutyRaw = (c.Duty || []).join(' ');
+    // zweiter Dienst am selben Tag (Zeile ohne Datum): Deadhead oder weiterer Flug, z. B. ZNZ–MBA nach FRA–ZNZ
+    const second = !dayNum && lastDay != null && (/^DH\//.test(dutyRaw) || (FLIGHT.test(dutyRaw) && !!c.Reg));
     if (!dayNum && !second) {
       // Bemerkungszeile zum vorherigen Eintrag (z. B. „ACM ST Liebenau“)
       const text = r.line.map(t => t.str).join(' ');
-      if (prev && !c.Date) prev.remarkLines.push(text);
+      if (/\b(DE|ZZ|LH|EW)\d{3,4}\b/.test(text) && /\b\d\d:\d\d\b/.test(text)) warnings.push(`Zeile nach Tag ${lastDay ? iso(lastDay) : '?'} nicht als Flug erkannt: ${text}`);
+      else if (prev && !c.Date) prev.remarkLines.push(text);
       continue;
     }
     if (!second) {
@@ -165,8 +168,10 @@ function parseRoster(rows, { year, month, hotels, crews, now, warnings }) {
     if (open && routing[0] === '-' && TIME.test(routing[1] || '') && IATA.test(routing[2] || '')) {
       open.on = at(day, routing[1]); open.arr = routing[2];
       if (open.on <= open.offMs) open.on = next(open.offMs, routing[1]); // Monatswechsel: Folgezeile steht am Tabellenanfang
-      if (routing[3]) open.arrFlag = routing[3];
+      let used = 3;
+      if (routing[3] && !IATA.test(routing[3])) { open.arrFlag = routing[3]; used = 4; }
       open = null;
+      routing = routing.slice(used); // Rest der Zeile kann ein weiterer Flug sein
     }
 
     const dhm = duty.match(/^DH\/(\S+)$/); // Deadhead, z. B. „DH/DE2320“

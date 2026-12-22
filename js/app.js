@@ -744,7 +744,7 @@ async function showSettings() {
       <div class="fs-f">Deine Daten liegen nur auf diesem Gerät${persisted ? ' (dauerhaft gespeichert)' : ''}. Exportiere regelmäßig eine Sicherung, z. B. in iCloud Drive.</div></div>
     <div><div class="fs-h">Daten</div><div class="stack-v">
       <button class="btn danger" data-act="wipe">Alle Flüge und Diensttage löschen</button></div></div>
-    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.8.4 (Web-App).</p>
+    <p class="muted small">Alle Zeiten UTC. Spaltenaufbau nach AMC1 FCL.050. Version 0.8.5 (Web-App).</p>
   </div>`, p => {
     p.addEventListener('input', e => {
       const t = e.target;
@@ -1145,11 +1145,17 @@ async function repairRoster() {
     const me = S.settings.pk && [...S.flights, ...S.sims, ...S.dh].flatMap(x => x.crew || []).find(m => m.pk === S.settings.pk && m.name.includes(','));
     const myName = me?.name || (S.settings.name ? S.settings.name.toUpperCase() : '');
     if (me && !S.settings.name) { S.settings.name = displayName(me.name); saveSettings(); }
-    const isMe = m => m.self || (S.settings.pk && m.pk === S.settings.pk);
+    const keyN = n => norm(String(n || '').replace(/^([^,]+),\s*(.+)$/, '$2 $1')).replace(/[^A-Z]+/g, ' ').trim();
+    const myKey = keyN(myName);
+    const isMe = m => m.self || (S.settings.pk && m.pk === S.settings.pk) || (myKey && keyN(m.name) === myKey) || /^ich$/i.test(String(m.name || '').trim());
+    // jede Crewliste: mich genau einmal (Eintrag mit Rang aus Cube bevorzugen), Name und PK einheitlich
     const renamed = myName ? [...S.flights, ...S.sims, ...S.dh].filter(f => {
-      let c = false;
-      for (const m of f.crew || []) if (isMe(m) && /^ich$/i.test(m.name.trim())) { m.name = myName; c = true; }
-      return c;
+      const mine = (f.crew || []).filter(isMe); if (!mine.length) return false;
+      const keep = mine.find(m => m.pk && !m.self && ['CP', 'FO', 'SO'].includes(m.rank)) || mine.find(m => m.self) || mine[0];
+      const before = JSON.stringify(f.crew);
+      Object.assign(keep, { self: true, name: myName, pk: S.settings.pk || keep.pk || '' });
+      f.crew = f.crew.filter(m => m === keep || !isMe(m));
+      return JSON.stringify(f.crew) !== before;
     }) : [];
     if (renamed.length) await db.putMany('flights', renamed);
     const fix = [...S.flights, ...S.sims].filter(f => {
